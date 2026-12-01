@@ -19,10 +19,10 @@
 
 ## 3. Contratos
 
-- [ ] 3.1 Escribir tests de `QueryResult` y verificar rojo:
+- [x] 3.1 Escribir tests de `QueryResult` y verificar rojo:
   - `cache_hit` vale `False` por defecto;
   - `attempts` admite 0 y rechaza valores negativos.
-- [ ] 3.2 Ampliar `app/services/schemas.py` (D4) y verificar que pasan los tests de 3.1 y los existentes.
+- [x] 3.2 Ampliar `app/services/schemas.py` (D4) y verificar que pasan los tests de 3.1 y los existentes.
 
 ## 4. Módulo de caché
 

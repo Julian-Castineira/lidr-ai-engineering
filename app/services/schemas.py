@@ -70,9 +70,12 @@ class QueryResult(BaseModel):
     block_types: list[str] = Field(default_factory=list)
     # Texto de los bloques de razonamiento; vacío si el modelo no lo devuelve visible.
     thinking: list[str] = Field(default_factory=list)
-    # Pasarela multiproveedor: si respondió un respaldo y cuántas llamadas hicieron falta.
+    # Pasarela multiproveedor: si respondió un respaldo y cuántas llamadas hicieron falta
+    # (0 en un acierto de caché, que no llama al proveedor).
     fallback_used: bool = False
-    attempts: int = Field(default=1, ge=1)
+    attempts: int = Field(default=1, ge=0)
+    # Respuesta servida desde la caché de respuestas, sin llamar al proveedor.
+    cache_hit: bool = False
 
 
 class QueryError(BaseModel):
