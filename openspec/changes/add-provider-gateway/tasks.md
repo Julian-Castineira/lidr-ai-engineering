@@ -58,7 +58,7 @@
 
 ## 5. Pasarela: streaming
 
-- [ ] 5.1 Escribir tests de `LLMGateway.stream` con chunks reales de `ModelResponseStream` y verificar rojo:
+- [x] 5.1 Escribir tests de `LLMGateway.stream` con chunks reales de `ModelResponseStream` y verificar rojo:
   - fragmentos y resultado final con los tokens del chunk de uso;
   - `.result` vale `None` antes de agotar el stream;
   - 529 al abrir → fragmentos del respaldo y `fallback_used`;
@@ -68,7 +68,7 @@
   - `content_filter` final → `refusal`;
   - stream sin chunk de uso → tokens a 0, coste nulo y aviso;
   - segunda iteración vacía.
-- [ ] 5.2 Implementar `GatewayStream` y `LLMGateway.stream` (D6) y verificar que pasan los tests de 5.1.
+- [x] 5.2 Implementar `GatewayStream` y `LLMGateway.stream` (D6) y verificar que pasan los tests de 5.1.
 
 ## 6. Migración del endpoint
 

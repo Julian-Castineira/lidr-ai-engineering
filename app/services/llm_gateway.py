@@ -15,7 +15,7 @@ os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -199,9 +199,7 @@ class LLMGateway:
                 try:
                     response = await self._acompletion(**request)
                 except ProviderAPIError as exc:
-                    error = map_litellm_error(exc)
-                    action = self._action(error, retries)
-                    self._log_failure(route, error, attempts, action)
+                    error, action = self._on_failure(route, exc, retries, attempts)
                     if action == "propagate":
                         return error
                     if action == "retry":
@@ -215,6 +213,32 @@ class LLMGateway:
                     response, route, latency_ms, fallback_used=index > 0, attempts=attempts
                 )
         return self._exhausted(last_error)
+
+    def stream(
+        self,
+        messages: Sequence[ChatMessage],
+        *,
+        system: str | None = None,
+        max_tokens: int | None = None,
+        effort: Effort | None = None,
+    ) -> "GatewayStream":
+        """Consulta en streaming: reintentos y fallback solo hasta el primer fragmento."""
+        return GatewayStream(
+            self,
+            lambda route: {
+                **self._request(route, messages, system, max_tokens, effort),
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            },
+        )
+
+    def _on_failure(
+        self, route: ModelRoute, exc: Exception, retries: int, attempt: int
+    ) -> tuple[QueryError, Action]:
+        error = map_litellm_error(exc)
+        action = self._action(error, retries)
+        self._log_failure(route, error, attempt, action)
+        return error, action
 
     def _request(
         self,
@@ -358,6 +382,126 @@ class LLMGateway:
             fallback_used=fallback_used,
             attempts=attempts,
         )
+
+
+class _StreamState:
+    """Lo acumulado de un stream: texto, motivo de parada, modelo, id y uso de tokens."""
+
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.finish_reason: str | None = None
+        self.model: str | None = None
+        self.id = ""
+        self.input_tokens: int | None = None
+        self.output_tokens: int | None = None
+
+    def consume(self, chunk: Any) -> str:
+        self.model = getattr(chunk, "model", None) or self.model
+        self.id = getattr(chunk, "id", None) or self.id
+        usage = getattr(chunk, "usage", None)
+        if usage is not None:
+            self.input_tokens = usage.prompt_tokens
+            self.output_tokens = usage.completion_tokens
+        if not chunk.choices:
+            return ""
+        choice = chunk.choices[0]
+        self.finish_reason = choice.finish_reason or self.finish_reason
+        text: str = choice.delta.content or ""
+        if text:
+            self.parts.append(text)
+        return text
+
+
+class GatewayStream:
+    """Texto de una respuesta en fragmentos y, al agotarse, su resultado tipado.
+
+    Iterable una sola vez. `result` vale None hasta que el stream se agota; después es el
+    mismo `QueryResult` / `QueryError` que devolvería `acomplete`. Antes del primer
+    fragmento de texto se aplica la política de reintentos y fallback; un fallo posterior
+    termina la iteración con un error tipado, sin cambiar de proveedor (el texto ya se
+    entregó).
+    """
+
+    def __init__(
+        self, gateway: LLMGateway, build_request: Callable[[ModelRoute], dict[str, Any]]
+    ) -> None:
+        self._gateway = gateway
+        self._build_request = build_request
+        self._result: QueryResult | QueryError | None = None
+        self._started = False
+
+    @property
+    def result(self) -> QueryResult | QueryError | None:
+        return self._result
+
+    def __iter__(self) -> Iterator[str]:
+        if self._started:
+            return
+        self._started = True
+        gateway = self._gateway
+        if gateway._configuration_error is not None:
+            self._result = gateway._configuration_error
+            return
+
+        attempts = 0
+        last_error: QueryError | None = None
+        for index, route in enumerate(gateway.routes):
+            retries = 0
+            while True:
+                attempts += 1
+                state = _StreamState()
+                start = time.perf_counter()
+                try:
+                    chunks = iter(gateway._completion(**self._build_request(route)))
+                    first_text = _read_until_text(chunks, state)
+                except ProviderAPIError as exc:
+                    error, action = gateway._on_failure(route, exc, retries, attempts)
+                    if action == "propagate":
+                        self._result = error
+                        return
+                    if action == "retry":
+                        gateway._sleep(backoff_s(retries))
+                        retries += 1
+                        continue
+                    last_error = error
+                    break
+
+                # Ya hay texto en pantalla: a partir de aquí no se cambia de proveedor.
+                if first_text:
+                    yield first_text
+                    try:
+                        for chunk in chunks:
+                            text = state.consume(chunk)
+                            if text:
+                                yield text
+                    except ProviderAPIError as exc:
+                        error = map_litellm_error(exc)
+                        gateway._log_failure(route, error, attempts, "propagate")
+                        self._result = error
+                        return
+                self._result = gateway._build_result(
+                    text="".join(state.parts),
+                    finish_reason=state.finish_reason,
+                    response_model=state.model,
+                    response_id=state.id,
+                    input_tokens=state.input_tokens,
+                    output_tokens=state.output_tokens,
+                    route=route,
+                    latency_ms=(time.perf_counter() - start) * 1000,
+                    fallback_used=index > 0,
+                    attempts=attempts,
+                )
+                return
+        self._result = gateway._exhausted(last_error)
+
+
+def _read_until_text(chunks: Iterator[Any], state: _StreamState) -> str:
+    """Consume chunks hasta el primero con texto (o el final) y devuelve ese texto."""
+    for chunk in chunks:
+        text = state.consume(chunk)
+        if text:
+            return text
+    return ""
 
 
 def _strip_provider(model: str) -> str:
