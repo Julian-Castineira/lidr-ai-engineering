@@ -38,6 +38,10 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "CHAT_MAX_FOLLOWUP_CHARS",
         "GEMINI_API_KEY",
         "LLM_FALLBACK_MODELS",
+        "CACHE_ENABLED",
+        "CACHE_TTL_S",
+        "CACHE_URL",
+        "CACHE_MAX_ENTRIES",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -177,6 +181,9 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("LLM_FALLBACK_MODELS", "gpt-4o"),
         ("LLM_FALLBACK_MODELS", "openai/gpt-4o"),
         ("LLM_FALLBACK_MODELS", "gemini/"),
+        ("CACHE_TTL_S", "0"),
+        ("CACHE_MAX_ENTRIES", "0"),
+        ("CACHE_ENABLED", "quizas"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -251,3 +258,34 @@ def test_empty_fallback_models_use_the_default(tmp_path: Path) -> None:
 
     settings = Settings(_env_file=env_file)  # type: ignore[call-arg]
     assert settings.fallback_models == ["gemini/gemini-3.5-flash-lite"]
+
+
+def test_cache_defaults() -> None:
+    settings = make_settings()
+
+    assert settings.cache_enabled is True
+    assert settings.cache_ttl_s == 86_400
+    assert settings.cache_url is None
+    assert settings.cache_max_entries == 256
+
+
+def test_cache_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CACHE_ENABLED", "false")
+    monkeypatch.setenv("CACHE_TTL_S", "60")
+    monkeypatch.setenv("CACHE_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("CACHE_MAX_ENTRIES", "10")
+    settings = make_settings()
+
+    assert settings.cache_enabled is False
+    assert settings.cache_ttl_s == 60
+    assert settings.cache_url is not None
+    assert settings.cache_url.get_secret_value() == "redis://localhost:6379/0"
+    assert settings.cache_max_entries == 10
+
+
+def test_cache_url_with_password_is_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CACHE_URL", "redis://:contrasena-de-prueba@localhost:6379/0")
+    settings = make_settings()
+
+    assert "contrasena-de-prueba" not in repr(settings)
+    assert "contrasena-de-prueba" not in settings.model_dump_json()

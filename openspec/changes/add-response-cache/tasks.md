@@ -10,12 +10,12 @@
 
 ## 2. Configuración
 
-- [ ] 2.1 Escribir tests de `Settings` y verificar rojo:
+- [x] 2.1 Escribir tests de `Settings` y verificar rojo:
   - valores por defecto: `CACHE_ENABLED` verdadero, `CACHE_TTL_S` 86400, `CACHE_URL` ausente y `CACHE_MAX_ENTRIES` 256;
   - lectura sin prefijo;
   - `CACHE_TTL_S` y `CACHE_MAX_ENTRIES` menores que 1 rechazados nombrando la variable;
   - `CACHE_URL` con contraseña enmascarada en el `repr`.
-- [ ] 2.2 Ampliar `app/config.py` (D7), documentar las variables en `.env.example` y verificar que pasan los tests de 2.1 y `test_env_example_matches_settings`.
+- [x] 2.2 Ampliar `app/config.py` (D7), documentar las variables en `.env.example` y verificar que pasan los tests de 2.1 y `test_env_example_matches_settings`.
 
 ## 3. Contratos
 

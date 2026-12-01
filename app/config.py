@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     chat_max_followup_chars: int = Field(
         default=2_000, ge=1, validation_alias="CHAT_MAX_FOLLOWUP_CHARS"
     )
+    # Caché exact-match de respuestas del LLM (en memoria, o Redis si se define CACHE_URL).
+    cache_enabled: bool = Field(default=True, validation_alias="CACHE_ENABLED")
+    cache_ttl_s: int = Field(default=86_400, ge=1, validation_alias="CACHE_TTL_S")
+    # Secreta: la URL de Redis puede llevar contraseña.
+    cache_url: SecretStr | None = Field(default=None, validation_alias="CACHE_URL")
+    cache_max_entries: int = Field(default=256, ge=1, validation_alias="CACHE_MAX_ENTRIES")
 
     @field_validator("fallback_models", mode="before")
     @classmethod
