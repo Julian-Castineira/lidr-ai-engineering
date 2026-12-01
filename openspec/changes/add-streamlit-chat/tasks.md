@@ -53,7 +53,7 @@
 
   Todos los rechazos son `ChatInputError` con un mensaje que indica el límite.
 - [x] 5.4 Implementar `ChatRequest`, `ChatInputError` y `build_chat_request` en `app/services/estimation_service.py` (D3) y verificar que pasan los tests de 5.3.
-- [ ] 5.5 Escribir el test e implementar `log_chat_turn` (D6). Verificar con `caplog`:
+- [x] 5.5 Escribir el test e implementar `log_chat_turn` (D6). Verificar con `caplog`:
   - `estimation_chat_completed` con modelo, tokens, latencia, coste, `finish_reason`, `prompt_version` y turno;
   - `estimation_chat_failed` con la categoría;
   - el texto de la transcripción y de la respuesta no aparece en el registro.

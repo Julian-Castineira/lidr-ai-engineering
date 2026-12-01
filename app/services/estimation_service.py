@@ -233,3 +233,29 @@ def build_chat_request(
     return ChatRequest(
         system=prompt.system, messages=messages, prompt_version=prompt.prompt_version
     )
+
+
+def log_chat_turn(result: QueryResult | QueryError, *, prompt_version: str, turn: int) -> None:
+    """Registra las métricas de un turno del chat; nunca su texto ni el de la respuesta."""
+    if isinstance(result, QueryError):
+        logger.warning(
+            "estimation_chat_failed error_type=%s status_code=%s prompt_version=%s turn=%d",
+            result.error_type,
+            result.status_code,
+            prompt_version,
+            turn,
+        )
+        return
+    logger.info(
+        "estimation_chat_completed model=%s input_tokens=%d output_tokens=%d latency_ms=%.0f "
+        "cost_usd=%s finish_reason=%s stop_reason=%s prompt_version=%s turn=%d",
+        result.model,
+        result.input_tokens,
+        result.output_tokens,
+        result.latency_ms,
+        result.cost_usd,
+        to_finish_reason(result.stop_reason),
+        result.stop_reason,
+        prompt_version,
+        turn,
+    )
