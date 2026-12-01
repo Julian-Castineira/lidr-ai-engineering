@@ -14,7 +14,7 @@ from app.schemas.estimation import (
     TokenUsage,
 )
 from app.services.estimation_service import estimate
-from app.services.llm_service import AsyncLLMClient
+from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ERROR_MESSAGES, ErrorType, QueryError
 
 router = APIRouter(tags=["estimaciones"])
@@ -33,6 +33,7 @@ HTTP_STATUS_BY_ERROR: dict[ErrorType, int] = {
     "server": 502,
     "connection": 502,
     "api": 502,
+    "all_providers_failed": 503,
 }
 
 
@@ -41,16 +42,16 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     for status, description in [
         (422, "Petición inválida o estimación declinada por el modelo."),
         (502, "Fallo del proveedor de IA."),
-        (503, "Proveedor limitado o servicio mal configurado."),
+        (503, "Proveedor limitado, todos los proveedores caídos o servicio mal configurado."),
         (504, "Timeout del proveedor de IA."),
     ]
 }
 
 
-def get_llm_client(request: Request) -> AsyncLLMClient:
-    """Cliente asíncrono compartido, creado en el lifespan de la aplicación."""
-    client: AsyncLLMClient = request.app.state.llm_client
-    return client
+def get_llm_gateway(request: Request) -> LLMGateway:
+    """Pasarela multiproveedor compartida, creada en el lifespan de la aplicación."""
+    gateway: LLMGateway = request.app.state.llm_gateway
+    return gateway
 
 
 def _check_max_length(transcription: str, settings: Settings) -> None:
@@ -84,11 +85,11 @@ def _http_error(error: QueryError) -> HTTPException:
 )
 async def create_estimation(
     body: EstimationRequest,
-    client: Annotated[AsyncLLMClient, Depends(get_llm_client)],
+    gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> EstimationResponse:
     _check_max_length(body.transcription, settings)
-    outcome = await estimate(body.transcription, client=client, settings=settings)
+    outcome = await estimate(body.transcription, gateway=gateway, settings=settings)
     if isinstance(outcome, QueryError):
         raise _http_error(outcome)
 
@@ -97,6 +98,7 @@ async def create_estimation(
         estimation=result.content,
         model=result.model,
         provider=result.provider,
+        fallback_used=result.fallback_used,
         usage=TokenUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens),
         finish_reason=outcome.finish_reason,
         latency_ms=result.latency_ms,

@@ -11,7 +11,7 @@ from typing import Literal
 from app.config import Settings, get_settings
 from app.context.examples import ESTIMATION_EXAMPLES, format_eur, load_examples, render_example
 from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS
-from app.services.llm_service import AsyncLLMClient, aquery_claude
+from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ChatMessage, QueryError, QueryResult
 
 logger = logging.getLogger(__name__)
@@ -64,17 +64,18 @@ def to_finish_reason(stop_reason: str | None) -> FinishReason:
 async def estimate(
     transcription: str,
     *,
-    client: AsyncLLMClient | None = None,
+    gateway: LLMGateway,
     settings: Settings | None = None,
 ) -> EstimationOutcome | QueryError:
-    """Construye el contexto CAG, consulta al LLM y registra las métricas de la llamada.
+    """Construye el contexto CAG, consulta al LLM a través de la pasarela (con fallback) y
+    registra las métricas de la llamada.
 
     Nunca registra la transcripción ni la estimación (pueden contener datos personales).
     """
     settings = settings or get_settings()
     prompt = build_estimation_prompt(transcription, settings=settings)
-    result = await aquery_claude(
-        prompt.user_message, prompt.system, client=client, settings=settings
+    result = await gateway.acomplete(
+        [{"role": "user", "content": prompt.user_message}], system=prompt.system
     )
     if isinstance(result, QueryError):
         logger.warning(
@@ -87,9 +88,13 @@ async def estimate(
 
     finish_reason = to_finish_reason(result.stop_reason)
     logger.info(
-        "estimation_completed model=%s input_tokens=%d output_tokens=%d latency_ms=%.0f "
-        "cost_usd=%s finish_reason=%s stop_reason=%s prompt_version=%s",
+        "estimation_completed provider=%s model=%s fallback_used=%s attempts=%d "
+        "input_tokens=%d output_tokens=%d latency_ms=%.0f cost_usd=%s finish_reason=%s "
+        "stop_reason=%s prompt_version=%s",
+        result.provider,
         result.model,
+        result.fallback_used,
+        result.attempts,
         result.input_tokens,
         result.output_tokens,
         result.latency_ms,

@@ -72,7 +72,7 @@
 
 ## 6. Migración del endpoint
 
-- [ ] 6.1 Adaptar los tests del endpoint y de la app a la pasarela (override de `get_llm_gateway` con funciones falsas) y añadir:
+- [x] 6.1 Adaptar los tests del endpoint y de la app a la pasarela (override de `get_llm_gateway` con funciones falsas) y añadir:
   - respuesta con `fallback_used` falso y `provider` `anthropic`;
   - fallback a Gemini con `provider` `gemini`, `model` `gemini-3.5-flash-lite` y `fallback_used` verdadero;
   - `all_providers_failed` → 503 con un mensaje genérico;
@@ -82,7 +82,7 @@
   - los loggers de LiteLLM se mantienen en WARNING con `LOG_LEVEL=DEBUG`.
 
   Verificar rojo.
-- [ ] 6.2 Migrar `estimation_service.estimate`, `app/routers/estimations.py` (`get_llm_gateway`, 503 para `all_providers_failed`), `app/schemas/estimation.py` (`fallback_used`) y `app/main.py` (lifespan con la pasarela y `SDK_LOGGERS`) (D8). Verificar:
+- [x] 6.2 Migrar `estimation_service.estimate`, `app/routers/estimations.py` (`get_llm_gateway`, 503 para `all_providers_failed`), `app/schemas/estimation.py` (`fallback_used`) y `app/main.py` (lifespan con la pasarela y `SDK_LOGGERS`) (D8). Verificar:
   - que pasan los tests de 6.1 y todos los existentes;
   - que `/openapi.json` incluye `fallback_used`.
 

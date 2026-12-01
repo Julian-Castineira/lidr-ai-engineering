@@ -52,7 +52,11 @@ class TokenUsage(BaseModel):
 class EstimationResponse(BaseModel):
     estimation: str = Field(description="Estimación en Markdown generada por el LLM.")
     model: str = Field(description="Modelo exacto que sirvió la respuesta.")
-    provider: str
+    provider: str = Field(description="Proveedor que sirvió la respuesta (anthropic o gemini).")
+    fallback_used: bool = Field(
+        default=False,
+        description="Verdadero si el proveedor principal falló y respondió un respaldo.",
+    )
     usage: TokenUsage
     finish_reason: FinishReason = Field(
         description="stop: terminó de forma natural; length: truncada por max_tokens."

@@ -1,4 +1,4 @@
-"""POST /api/v1/estimate con el LLM simulado: contrato, errores y registro."""
+"""POST /api/v1/estimate con el LLM simulado: contrato, errores, fallback y registro."""
 
 import logging
 from collections.abc import Iterator
@@ -9,21 +9,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
-from app.routers.estimations import get_llm_client
+from app.routers.estimations import get_llm_gateway
 from app.routers.estimations import router as estimations_router
-from tests.conftest import (
-    FakeAsyncClient,
-    make_connection_error,
-    make_message,
-    make_status_error,
-    make_timeout_error,
-)
+from app.services.llm_gateway import LLMGateway
+from tests.conftest import FakeLiteLLM, LiteScript, make_litellm_error, make_model_response
 
 TRANSCRIPTION = (
     "Cliente: necesitamos una landing para captar alumnos conectada a HubSpot y un blog "
     "para publicar noticias dos veces al mes. Contacto: Ana Pérez, ana@ejemplo.test."
 )
 ESTIMATION = "## Estimación: Landing\n\n| Tarea | Rol | Horas | Coste (EUR) |"
+PRIMARY = "anthropic/claude-haiku-5-5"
+BACKUP = "gemini/gemini-3.5-flash-lite"
 
 
 @pytest.fixture(autouse=True)
@@ -33,10 +30,17 @@ def fresh_settings() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-def build_client(settings: Settings, fake: FakeAsyncClient) -> TestClient:
+def primary_only(*responses: LiteScript) -> FakeLiteLLM:
+    return FakeLiteLLM({PRIMARY: list(responses)})
+
+
+def build_client(settings: Settings, fake: FakeLiteLLM) -> TestClient:
+    gateway = LLMGateway.from_settings(
+        settings, completion=fake.completion, acompletion=fake.acompletion, asleep=fake.asleep
+    )
     app = FastAPI()
     app.include_router(estimations_router, prefix="/api/v1")
-    app.dependency_overrides[get_llm_client] = lambda: fake
+    app.dependency_overrides[get_llm_gateway] = lambda: gateway
     app.dependency_overrides[get_settings] = lambda: settings
     return TestClient(app)
 
@@ -47,7 +51,7 @@ def post(client: TestClient, transcription: str = TRANSCRIPTION) -> dict[str, ob
 
 
 def test_successful_estimation(settings: Settings) -> None:
-    fake = FakeAsyncClient(make_message(ESTIMATION, input_tokens=4_000, output_tokens=1_000))
+    fake = primary_only(make_model_response(ESTIMATION, input_tokens=4_000, output_tokens=1_000))
 
     result = post(build_client(settings, fake))
 
@@ -57,6 +61,7 @@ def test_successful_estimation(settings: Settings) -> None:
     assert body["estimation"] == ESTIMATION
     assert body["model"] == "claude-haiku-5-5"
     assert body["provider"] == "anthropic"
+    assert body["fallback_used"] is False
     assert body["usage"] == {"input_tokens": 4_000, "output_tokens": 1_000, "total_tokens": 5_000}
     assert body["finish_reason"] == "stop"
     assert body["latency_ms"] >= 0
@@ -65,24 +70,29 @@ def test_successful_estimation(settings: Settings) -> None:
 
 
 def test_llm_receives_context_and_transcription(settings: Settings) -> None:
-    fake = FakeAsyncClient(make_message(ESTIMATION))
+    fake = primary_only(make_model_response(ESTIMATION))
 
     post(build_client(settings, fake))
 
-    call = fake.calls[0]
-    assert "estimador experto" in call["system"]
-    assert "### Ejemplo 5" in call["system"]
-    assert TRANSCRIPTION not in call["system"]
-    assert call["messages"] == [
-        {"role": "user", "content": call["messages"][0]["content"]},
-    ]
-    assert f"<transcripcion>\n{TRANSCRIPTION}\n</transcripcion>" in call["messages"][0]["content"]
+    system, user = fake.calls[0]["messages"]
+    assert system["role"] == "system"
+    assert "estimador experto" in system["content"]
+    assert "### Ejemplo 5" in system["content"]
+    assert TRANSCRIPTION not in system["content"]
+    assert user["role"] == "user"
+    assert f"<transcripcion>\n{TRANSCRIPTION}\n</transcripcion>" in user["content"]
 
 
 def test_model_without_price_returns_null_cost(settings: Settings) -> None:
     # Sin precio ni el modelo devuelto ni el configurado (que es el de reserva del cálculo).
     unpriced = settings.model_copy(update={"model": "modelo-sin-precio"})
-    fake = FakeAsyncClient(make_message(ESTIMATION, model="modelo-sin-precio"))
+    fake = FakeLiteLLM(
+        {
+            "anthropic/modelo-sin-precio": [
+                make_model_response(ESTIMATION, model="modelo-sin-precio")
+            ]
+        }
+    )
 
     result = post(build_client(unpriced, fake))
 
@@ -92,17 +102,12 @@ def test_model_without_price_returns_null_cost(settings: Settings) -> None:
 
 @pytest.mark.parametrize(
     ("stop_reason", "finish_reason"),
-    [
-        ("end_turn", "stop"),
-        ("stop_sequence", "stop"),
-        ("max_tokens", "length"),
-        ("pause_turn", "other"),
-    ],
+    [("stop", "stop"), ("length", "length"), ("tool_calls", "other")],
 )
 def test_finish_reason_is_normalized(
     settings: Settings, stop_reason: str, finish_reason: str
 ) -> None:
-    fake = FakeAsyncClient(make_message(ESTIMATION, stop_reason=stop_reason))
+    fake = primary_only(make_model_response(ESTIMATION, finish_reason=stop_reason))
 
     result = post(build_client(settings, fake))
 
@@ -111,7 +116,7 @@ def test_finish_reason_is_normalized(
 
 
 def test_truncation_is_logged(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
-    fake = FakeAsyncClient(make_message(ESTIMATION, stop_reason="max_tokens"))
+    fake = primary_only(make_model_response(ESTIMATION, finish_reason="length"))
 
     with caplog.at_level(logging.WARNING):
         post(build_client(settings, fake))
@@ -130,7 +135,7 @@ def test_truncation_is_logged(settings: Settings, caplog: pytest.LogCaptureFixtu
     ],
 )
 def test_invalid_requests_do_not_call_the_llm(settings: Settings, body: dict[str, str]) -> None:
-    fake = FakeAsyncClient()
+    fake = FakeLiteLLM()
     client = build_client(settings, fake)
 
     response = client.post("/api/v1/estimate", json=body)
@@ -141,7 +146,7 @@ def test_invalid_requests_do_not_call_the_llm(settings: Settings, body: dict[str
 
 def test_max_length_comes_from_injected_settings(settings: Settings) -> None:
     limited = settings.model_copy(update={"estimation_max_transcription_chars": 200})
-    fake = FakeAsyncClient(make_message(ESTIMATION))
+    fake = primary_only(make_model_response(ESTIMATION))
     client = build_client(limited, fake)
 
     too_long = client.post("/api/v1/estimate", json={"transcription": "a" * 201})
@@ -158,7 +163,7 @@ def test_max_length_comes_from_injected_settings(settings: Settings) -> None:
 
 
 def test_invalid_utf8_body_is_400(settings: Settings) -> None:
-    fake = FakeAsyncClient()
+    fake = FakeLiteLLM()
 
     response = build_client(settings, fake).post(
         "/api/v1/estimate",
@@ -171,7 +176,7 @@ def test_invalid_utf8_body_is_400(settings: Settings) -> None:
 
 
 def test_non_json_body_is_rejected(settings: Settings) -> None:
-    fake = FakeAsyncClient()
+    fake = FakeLiteLLM()
 
     response = build_client(settings, fake).post(
         "/api/v1/estimate", content=b"no es json", headers={"content-type": "application/json"}
@@ -184,34 +189,36 @@ def test_non_json_body_is_rejected(settings: Settings) -> None:
 @pytest.mark.parametrize(
     ("error", "status", "error_type"),
     [
-        (make_status_error(401, "invalid x-api-key"), 502, "authentication"),
-        (make_status_error(403, "permiso denegado"), 502, "permission"),
-        (make_status_error(404, "modelo inexistente"), 502, "not_found"),
-        (make_status_error(400, "prompt is too long"), 502, "bad_request"),
-        (make_status_error(429, "rate limited"), 503, "rate_limit"),
-        (make_status_error(500, "internal error"), 502, "server"),
-        (make_status_error(529, "overloaded"), 502, "server"),
-        (make_timeout_error(), 504, "timeout"),
-        (make_connection_error(), 502, "connection"),
-        (make_status_error(418, "I'm a teapot"), 502, "api"),
+        (make_litellm_error("401"), 502, "authentication"),
+        (make_litellm_error("403"), 502, "permission"),
+        (make_litellm_error("404"), 502, "not_found"),
+        (make_litellm_error("400"), 502, "bad_request"),
+        (make_litellm_error("429"), 503, "rate_limit"),
+        (make_litellm_error("500"), 502, "server"),
+        (make_litellm_error("529"), 502, "server"),
+        (make_litellm_error("timeout"), 504, "timeout"),
+        (make_litellm_error("connection"), 502, "connection"),
+        (make_litellm_error("418"), 502, "api"),
     ],
 )
 def test_provider_errors_are_translated(
     settings: Settings, error: Exception, status: int, error_type: str
 ) -> None:
-    result = post(build_client(settings, FakeAsyncClient(error)))
+    # Un solo modelo y sin reintentos: el error del proveedor llega tal cual al endpoint.
+    single = settings.model_copy(update={"fallback_models": [], "max_retries": 0})
+    result = post(build_client(single, primary_only(error)))
 
     assert result["status"] == status
     detail = result["body"]["detail"]  # type: ignore[index]
     assert detail["error_type"] == error_type
     assert detail["message"]
     # El mensaje es genérico: nunca el texto literal del proveedor.
-    if hasattr(error, "message"):
-        assert error.message not in detail["message"]
+    assert str(getattr(error, "message", error)) not in detail["message"]
+    assert "error " not in detail["message"]
 
 
 def test_refusal_is_422(settings: Settings) -> None:
-    fake = FakeAsyncClient(make_message(None, stop_reason="refusal", refusal_category="cyber"))
+    fake = primary_only(make_model_response(None, finish_reason="content_filter"))
 
     result = post(build_client(settings, fake))
 
@@ -220,7 +227,7 @@ def test_refusal_is_422(settings: Settings) -> None:
 
 
 def test_missing_key_is_503(settings_without_key: Settings) -> None:
-    fake = FakeAsyncClient(make_message(ESTIMATION))
+    fake = primary_only(make_model_response(ESTIMATION))
 
     result = post(build_client(settings_without_key, fake))
 
@@ -229,17 +236,53 @@ def test_missing_key_is_503(settings_without_key: Settings) -> None:
     assert fake.calls == []
 
 
+def test_backup_serves_the_estimation(settings: Settings) -> None:
+    fake = FakeLiteLLM(
+        {
+            PRIMARY: [make_litellm_error("529")],
+            BACKUP: [make_model_response(ESTIMATION, model="gemini-3.5-flash-lite")],
+        }
+    )
+
+    result = post(build_client(settings, fake))
+
+    assert result["status"] == 200
+    body = result["body"]
+    assert isinstance(body, dict)
+    assert (body["provider"], body["model"]) == ("gemini", "gemini-3.5-flash-lite")
+    assert body["fallback_used"] is True
+
+
+def test_all_providers_failed_is_503(settings: Settings) -> None:
+    fake = FakeLiteLLM(
+        {
+            PRIMARY: [make_litellm_error("500")],
+            BACKUP: [make_litellm_error("503", model="gemini-3.5-flash-lite", provider="gemini")],
+        }
+    )
+
+    result = post(build_client(settings, fake))
+
+    assert result["status"] == 503
+    detail = result["body"]["detail"]  # type: ignore[index]
+    assert detail["error_type"] == "all_providers_failed"
+    assert "error 500" not in detail["message"]
+
+
 def test_success_is_logged_without_transcription(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    fake = FakeAsyncClient(make_message(ESTIMATION, input_tokens=4_000, output_tokens=1_000))
+    fake = primary_only(make_model_response(ESTIMATION, input_tokens=4_000, output_tokens=1_000))
 
     with caplog.at_level(logging.DEBUG):
         post(build_client(settings, fake))
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     for field in (
+        "provider=anthropic",
         "model=claude-haiku-5-5",
+        "fallback_used=False",
+        "attempts=1",
         "input_tokens=4000",
         "output_tokens=1000",
         "latency_ms=",
@@ -256,10 +299,11 @@ def test_success_is_logged_without_transcription(
 def test_failure_is_logged_without_transcription(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    fake = FakeAsyncClient(make_status_error(429))
+    single = settings.model_copy(update={"fallback_models": [], "max_retries": 0})
+    fake = primary_only(make_litellm_error("429"))
 
     with caplog.at_level(logging.DEBUG):
-        post(build_client(settings, fake))
+        post(build_client(single, fake))
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "error_type=rate_limit" in logged
@@ -272,8 +316,8 @@ def test_rates_from_settings_reach_the_prompt(settings: Settings) -> None:
             "estimation_hourly_rates": {**settings.estimation_hourly_rates, "QA": Decimal("40")}
         }
     )
-    fake = FakeAsyncClient(make_message(ESTIMATION))
+    fake = primary_only(make_model_response(ESTIMATION))
 
     post(build_client(custom, fake))
 
-    assert "- QA: 40,00 EUR/h" in fake.calls[0]["system"]
+    assert "- QA: 40,00 EUR/h" in fake.calls[0]["messages"][0]["content"]
