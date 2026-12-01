@@ -60,7 +60,7 @@
 
 ## 6. Interfaz Streamlit
 
-- [ ] 6.1 Escribir tests con `AppTest` (stream y configuración simulados) y verificar rojo:
+- [x] 6.1 Escribir tests con `AppTest` (stream y configuración simulados) y verificar rojo:
   - primer envío válido: mensaje de usuario y de asistente con el texto concatenado;
   - repregunta: 4 mensajes en orden;
   - transcripción corta: aviso y sin llamada;
@@ -72,7 +72,7 @@
   - `finish_reason` `length` con aviso;
   - «Nueva estimación» vacía historial y métricas;
   - sin `ANTHROPIC_API_KEY`: aviso nombrando la variable y sin llamada.
-- [ ] 6.2 Implementar `streamlit_app.py` (D1, D5). Verificar:
+- [x] 6.2 Implementar `streamlit_app.py` (D1, D5). Verificar:
   - que pasan los tests de 6.1;
   - que no usa `unsafe_allow_html`;
   - que no contiene ninguna clave ni `st.secrets`.

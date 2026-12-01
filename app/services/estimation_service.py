@@ -136,17 +136,13 @@ def _user_message(transcription: str) -> str:
     )
 
 
-def build_estimation_prompt(
-    transcription: str,
+def build_system_prompt(
     *,
     num_examples: int = len(ESTIMATION_EXAMPLES),
     use_examples: bool = True,
     settings: Settings | None = None,
-) -> EstimationPrompt:
-    """System prompt (rol, tarifas, ejemplos, formato) y mensaje de usuario con la transcripción.
-
-    Es determinista: las mismas entradas producen exactamente el mismo prompt.
-    """
+) -> str:
+    """System prompt vigente (rol, tarifas, ejemplos, formato y restricciones)."""
     settings = settings or get_settings()
     available = len(ESTIMATION_EXAMPLES)
     if not 0 <= num_examples <= available:
@@ -158,9 +154,25 @@ def build_estimation_prompt(
         f"- {role}: {format_eur(rate)} EUR/h"
         for role, rate in settings.estimation_hourly_rates.items()
     )
-    system = _load_template(PROMPT_VERSION).substitute(
+    return _load_template(PROMPT_VERSION).substitute(
         rates=rates,
         examples=_examples_section(num_examples if use_examples else 0, settings),
+    )
+
+
+def build_estimation_prompt(
+    transcription: str,
+    *,
+    num_examples: int = len(ESTIMATION_EXAMPLES),
+    use_examples: bool = True,
+    settings: Settings | None = None,
+) -> EstimationPrompt:
+    """System prompt (rol, tarifas, ejemplos, formato) y mensaje de usuario con la transcripción.
+
+    Es determinista: las mismas entradas producen exactamente el mismo prompt.
+    """
+    system = build_system_prompt(
+        num_examples=num_examples, use_examples=use_examples, settings=settings
     )
     return EstimationPrompt(
         system=system,
