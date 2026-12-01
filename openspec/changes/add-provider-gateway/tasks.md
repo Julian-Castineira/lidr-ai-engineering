@@ -2,7 +2,7 @@
 
 ## 1. Dependencia
 
-- [ ] 1.1 Añadir `litellm==1.111.1` con versión exacta y comprobar:
+- [x] 1.1 Añadir `litellm==1.111.1` con versión exacta y comprobar:
   - que `uv.lock` registra los hashes;
   - que `uv run python -c "import litellm"` con `LITELLM_LOCAL_MODEL_COST_MAP=True` funciona;
   - que `uv run pytest` sigue en verde (231 tests).
