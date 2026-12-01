@@ -56,13 +56,17 @@ def test_result_is_none_until_consumed(settings: Settings) -> None:
 
 
 def test_fallback_before_the_first_chunk(settings: Settings) -> None:
-    fake = FakeLiteLLM({PRIMARY: [make_litellm_error("529")], BACKUP: [backup_chunks()]})
+    backup = backup_chunks(input_tokens=4_000, output_tokens=2_000)
+    fake = FakeLiteLLM({PRIMARY: [make_litellm_error("529")], BACKUP: [backup]})
     text_stream = stream(settings, fake)
 
     assert list(text_stream) == ["Hola", " mundo"]
     result = text_stream.result
     assert isinstance(result, QueryResult)
     assert (result.provider, result.fallback_used, result.attempts) == ("gemini", True, 2)
+    # Tokens y coste del respaldo, no del principal (que no llegó a responder).
+    assert (result.input_tokens, result.output_tokens) == (4_000, 2_000)
+    assert result.cost_usd == pytest.approx(0.0062)
 
 
 def test_error_inside_the_stream_before_text_also_falls_back(settings: Settings) -> None:

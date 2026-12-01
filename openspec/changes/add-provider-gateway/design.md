@@ -44,7 +44,8 @@ Ver `proposal.md` (Why). Estado de partida y hechos verificados en el spike del 
 
 ### 2. `LLMGateway`: objeto con dependencias inyectables
 
-- **Interfaz:** `LLMGateway(routes, *, settings, completion=litellm.completion, acompletion=litellm.acompletion, sleep=time.sleep, asleep=anyio.sleep)`.
+- **Interfaz:** `LLMGateway(routes, *, settings, configuration_error=None, completion=litellm.completion, acompletion=litellm.acompletion, sleep=time.sleep, asleep=anyio.sleep)`.
+  - `configuration_error` lo fija `from_settings` cuando falta la clave del proveedor principal. Con él, `acomplete` y `stream` devuelven ese error `configuration` sin llamar a ningún proveedor.
   - `async acomplete(messages, *, system, max_tokens=None, effort=None) -> QueryResult | QueryError`.
   - `stream(messages, *, system, max_tokens=None, effort=None) -> GatewayStream`. Es un iterable de `str` de un solo uso, con `.result`, que sustituye al `TextStream` de `stream_raw` sin cambiar su contrato.
   - `LLMGateway.from_settings(settings)` construye la cadena de rutas y registra un aviso por cada respaldo sin clave.

@@ -127,7 +127,7 @@
   - el chat de Streamlit con la transcripción de prueba, con la barra lateral mostrando el proveedor.
 
   Revisar a mano la calidad de la estimación de Gemini y anotar las métricas.
-- [ ] 10.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
+- [x] 10.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
 
 ## Workflow follow-up
 

@@ -420,6 +420,9 @@ class GatewayStream:
     fragmento de texto se aplica la política de reintentos y fallback; un fallo posterior
     termina la iteración con un error tipado, sin cambiar de proveedor (el texto ya se
     entregó).
+
+    Usa a propósito los miembros privados de `LLMGateway` (mismo módulo): comparte con
+    `acomplete` la política de errores, el registro y la construcción del resultado.
     """
 
     def __init__(
