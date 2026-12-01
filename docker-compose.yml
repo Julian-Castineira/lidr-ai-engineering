@@ -1,0 +1,25 @@
+# Redis para la caché de respuestas del LLM (solo desarrollo).
+#   docker compose up -d redis      # y CACHE_URL=redis://localhost:6379/0 en .env
+#   docker compose down
+# Sin persistencia en disco: la caché guarda estimaciones derivadas de transcripciones y no
+# debe sobrevivir a un reinicio. Publicado solo en la interfaz local.
+services:
+  redis:
+    image: redis:8.12.0-alpine
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5

@@ -2,11 +2,11 @@
 
 ## 1. Dependencia e infraestructura
 
-- [ ] 1.1 Añadir `uv add "redis>=8.2.0"` y comprobar:
+- [x] 1.1 Añadir `uv add "redis>=8.2.0"` y comprobar:
   - que `uv.lock` registra los hashes;
   - que `uv run python -c "import redis"` funciona;
   - que `uv run pytest` sigue en verde (301 tests).
-- [ ] 1.2 Crear `docker-compose.yml` con el servicio `redis` (D8). Verificar que `docker compose config` lo valida y que `docker compose up -d redis` responde a `docker compose exec redis redis-cli ping` con `PONG`; después, `docker compose down`.
+- [x] 1.2 Crear `docker-compose.yml` con el servicio `redis` (D8). Verificar que `docker compose config` lo valida y que `docker compose up -d redis` responde a `docker compose exec redis redis-cli ping` con `PONG`; después, `docker compose down`.
 
 ## 2. Configuración
 
