@@ -54,7 +54,7 @@ Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Str
 |--------|-------------|------|----|-----|---------|--------|
 | 01 | LLMs y setup: cliente de la Messages API de Anthropic con métricas, errores tipados y experimentos de parámetros | `sesion-01` | [#2](https://github.com/Julian-Castineira/lidr-ai-engineering/pull/2) | [`entrega-sesion-01`](https://github.com/Julian-Castineira/lidr-ai-engineering/tree/entrega-sesion-01) | [sesion-01.md](docs/sesiones/sesion-01.md) | Entregada |
 | 02 | Arquitectura CAG: API FastAPI que estima proyectos a partir de la transcripción de una reunión, con ejemplos y tarifas precargados en el contexto | `sesion-02` | [#4](https://github.com/Julian-Castineira/lidr-ai-engineering/pull/4) | [`entrega-sesion-02`](https://github.com/Julian-Castineira/lidr-ai-engineering/tree/entrega-sesion-02) | [sesion-02.md](docs/sesiones/sesion-02.md) | Entregada |
-| 03 | Wrappers de modelos: chat en Streamlit con streaming, pasarela multiproveedor (LiteLLM) con fallback a Gemini, caché de respuestas y registro estructurado con trazabilidad por petición | `sesion-03` | — | — | [sesion-03.md](docs/sesiones/sesion-03.md) | En curso |
+| 03 | Wrappers de modelos: chat en Streamlit con streaming, pasarela multiproveedor (LiteLLM) con fallback a Gemini, caché de respuestas y registro estructurado con trazabilidad por petición | `sesion-03` | [#5](https://github.com/Julian-Castineira/lidr-ai-engineering/pull/5) | [`entrega-sesion-03`](https://github.com/Julian-Castineira/lidr-ai-engineering/tree/entrega-sesion-03) | [sesion-03.md](docs/sesiones/sesion-03.md) | Entregada |
 
 ## Cómo ejecutar
 
