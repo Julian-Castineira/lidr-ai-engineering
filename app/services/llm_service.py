@@ -6,7 +6,7 @@
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import anthropic
@@ -142,6 +142,86 @@ async def acall_raw(
     latency_ms = (time.perf_counter() - start) * 1000
 
     return _to_result(response, request["model"], latency_ms, settings)
+
+
+class TextStream:
+    """Texto de una respuesta en fragmentos y, al agotarse, su resultado tipado.
+
+    Es iterable una sola vez: la petición se abre al empezar a iterar y una segunda
+    iteración no produce nada. `result` vale None hasta que el stream se agota; después
+    es el mismo `QueryResult` / `QueryError` que devolvería `call_raw`. Los errores del
+    proveedor, también a mitad del stream, terminan la iteración sin propagarse.
+    """
+
+    def __init__(
+        self,
+        request: dict[str, Any] | None,
+        *,
+        client: anthropic.Anthropic | None,
+        settings: Settings,
+        result: QueryResult | QueryError | None = None,
+    ) -> None:
+        self._request = request
+        self._client = client
+        self._settings = settings
+        self._result = result
+        self._started = False
+
+    @property
+    def result(self) -> QueryResult | QueryError | None:
+        return self._result
+
+    def __iter__(self) -> Iterator[str]:
+        if self._started or self._request is None:
+            return
+        self._started = True
+        request = self._request
+        client = self._client or build_client(self._settings)
+        start = time.perf_counter()
+        try:
+            with client.messages.stream(**request) as stream:
+                yield from stream.text_stream
+                response = stream.get_final_message()
+        except anthropic.AnthropicError as exc:
+            self._result = _failed_call(exc, request["model"])
+            return
+        latency_ms = (time.perf_counter() - start) * 1000
+        self._result = _to_result(response, request["model"], latency_ms, self._settings)
+
+
+def stream_raw(
+    messages: Sequence[MessageParam],
+    *,
+    model: str | None = None,
+    system: str | None = None,
+    max_tokens: int | None = None,
+    effort: Effort | None = None,
+    client: anthropic.Anthropic | None = None,
+    settings: Settings | None = None,
+) -> TextStream:
+    """Consulta en streaming con la misma petición, métricas y errores que `call_raw`.
+
+    La latencia cubre desde la apertura hasta el final del stream. Los reintentos del SDK
+    solo aplican al abrirlo: un corte a mitad no se reintenta (el texto ya se entregó).
+    """
+    settings = settings or get_settings()
+    if settings.anthropic_api_key is None:
+        return TextStream(None, client=client, settings=settings, result=_missing_key_error())
+    request = _build_request(
+        messages,
+        model=model,
+        system=system,
+        max_tokens=max_tokens,
+        temperature=None,
+        top_p=None,
+        top_k=None,
+        effort=effort,
+        stop_sequences=None,
+        thinking=None,
+        api_version=None,
+        settings=settings,
+    )
+    return TextStream(request, client=client, settings=settings)
 
 
 def _missing_key_error() -> QueryError:

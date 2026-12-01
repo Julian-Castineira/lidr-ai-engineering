@@ -1,7 +1,10 @@
 """Dobles de prueba del SDK de Anthropic: sin red, sin API key real y sin coste."""
 
 import asyncio
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from types import TracebackType
 from typing import Any
 
 import anthropic
@@ -85,25 +88,96 @@ def make_connection_error() -> anthropic.APIConnectionError:
     return anthropic.APIConnectionError(request=httpx2.Request("POST", API_URL))
 
 
+@dataclass
+class StreamScript:
+    """Guion de un stream: fragmentos que se entregan y, opcionalmente, un fallo tras ellos.
+
+    Sin `chunks`, el texto del mensaje se trocea palabra a palabra (con su espacio final).
+    """
+
+    message: Message
+    chunks: list[str] | None = None
+    error: Exception | None = None
+
+    def text_chunks(self) -> list[str]:
+        if self.chunks is not None:
+            return self.chunks
+        text = "".join(block.text for block in self.message.content if block.type == "text")
+        return re.findall(r"\S+\s*|\s+", text)
+
+
+class FakeMessageStream:
+    """Sustituto del `MessageStream` del SDK: `text_stream` y `get_final_message()`."""
+
+    def __init__(self, script: StreamScript) -> None:
+        self._script = script
+        self._finished = False
+
+    @property
+    def text_stream(self) -> Iterator[str]:
+        yield from self._script.text_chunks()
+        if self._script.error is not None:
+            raise self._script.error
+        self._finished = True
+
+    def get_final_message(self) -> Message:
+        if not self._finished:
+            raise AssertionError("FakeMessageStream: el stream no se ha consumido entero")
+        return self._script.message
+
+
+class FakeStreamManager:
+    """Context manager de `messages.stream`: como el SDK, la petición se hace al entrar."""
+
+    def __init__(self, response: Message | StreamScript | Exception) -> None:
+        self._response = response
+
+    def __enter__(self) -> FakeMessageStream:
+        if isinstance(self._response, Exception):
+            raise self._response
+        script = (
+            self._response
+            if isinstance(self._response, StreamScript)
+            else StreamScript(self._response)
+        )
+        return FakeMessageStream(script)
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        return None
+
+
 class FakeMessages:
-    def __init__(self, responses: list[Message | Exception]) -> None:
+    def __init__(self, responses: list[Message | StreamScript | Exception]) -> None:
         self._responses = list(responses)
         self.calls: list[dict[str, Any]] = []
 
-    def create(self, **kwargs: Any) -> Message:
+    def _next(self, kwargs: dict[str, Any]) -> Message | StreamScript | Exception:
         self.calls.append(kwargs)
         if not self._responses:
             raise AssertionError("FakeMessages: no quedan respuestas programadas")
-        response = self._responses.pop(0)
+        return self._responses.pop(0)
+
+    def create(self, **kwargs: Any) -> Message:
+        response = self._next(kwargs)
         if isinstance(response, Exception):
             raise response
+        if isinstance(response, StreamScript):
+            return response.message
         return response
+
+    def stream(self, **kwargs: Any) -> FakeStreamManager:
+        return FakeStreamManager(self._next(kwargs))
 
 
 class FakeClient:
     """Sustituto de `anthropic.Anthropic` con la única superficie que usa el servicio."""
 
-    def __init__(self, *responses: Message | Exception) -> None:
+    def __init__(self, *responses: Message | StreamScript | Exception) -> None:
         self.messages = FakeMessages(list(responses))
 
     @property
@@ -112,7 +186,7 @@ class FakeClient:
 
 
 class FakeAsyncMessages(FakeMessages):
-    def __init__(self, responses: list[Message | Exception], delay_s: float) -> None:
+    def __init__(self, responses: list[Message | StreamScript | Exception], delay_s: float) -> None:
         super().__init__(responses)
         self._delay_s = delay_s
 

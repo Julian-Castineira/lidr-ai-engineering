@@ -22,8 +22,8 @@
 
 ## 4. Servicio de LLM: consulta en streaming
 
-- [ ] 4.1 Ampliar `FakeClient` en `tests/conftest.py` con `messages.stream(**kwargs)`: context manager con `text_stream` (fragmentos configurables, o excepción tras N fragmentos) y `get_final_message()`. Guarda los kwargs en `.calls`.
-- [ ] 4.2 Escribir tests de `stream_raw` y verificar rojo:
+- [x] 4.1 Ampliar `FakeClient` en `tests/conftest.py` con `messages.stream(**kwargs)`: context manager con `text_stream` (fragmentos configurables, o excepción tras N fragmentos) y `get_final_message()`. Guarda los kwargs en `.calls`.
+- [x] 4.2 Escribir tests de `stream_raw` y verificar rojo:
   - fragmentos «Hola», « mundo» y resultado con texto, modelo, `id`, `end_turn`, tokens, latencia ≥ 0 y `cost_usd` 0,002;
   - `.result` es `None` antes de agotar el stream;
   - errores 401, 429 y timeout al abrir, sin fragmentos y con el mismo `QueryError` que `call_raw`;
@@ -33,7 +33,7 @@
   - `max_tokens` con aviso registrado;
   - misma petición que `call_raw` (`system`, `max_tokens`, `output_config`, historial multiturno);
   - segunda iteración vacía.
-- [ ] 4.3 Implementar `TextStream` y `stream_raw` en `app/services/llm_service.py` (D2), reutilizando `_build_request`, `_to_result`, `_failed_call` y `build_client`. Verificar que pasan los tests de 4.2 y todos los de `llm_service`, sin cambiarlos.
+- [x] 4.3 Implementar `TextStream` y `stream_raw` en `app/services/llm_service.py` (D2), reutilizando `_build_request`, `_to_result`, `_failed_call` y `build_client`. Verificar que pasan los tests de 4.2 y todos los de `llm_service`, sin cambiarlos.
 
 ## 5. Contexto: prompt v2 y conversación del chat
 
