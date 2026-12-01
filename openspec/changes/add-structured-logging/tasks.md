@@ -7,8 +7,8 @@
 
 ## 2. Configuración del registro
 
-- [ ] 2.1 Añadir a `tests/conftest.py` un fixture autouse que restaure structlog y retire el handler propio tras cada test (D9).
-- [ ] 2.2 Escribir tests de `configure_logging` con `stream=StringIO()` y verificar rojo:
+- [x] 2.1 Añadir a `tests/conftest.py` un fixture autouse que restaure structlog y retire el handler propio tras cada test (D9).
+- [x] 2.2 Escribir tests de `configure_logging` con `stream=StringIO()` y verificar rojo:
   - JSON con `APP_ENV=production`: `event`, `level`, `timestamp` ISO UTC y campos;
   - consola con `development`;
   - `LOG_FORMAT=json` forzado;
@@ -17,7 +17,7 @@
   - los loggers de uvicorn propagan a la raíz;
   - llamar dos veces no duplica la salida;
   - el processor de redacción sustituye `api_key`, `messages`, `content`, `transcription`, `prompt`, `system` y `estimation` por `[REDACTED]`.
-- [ ] 2.3 Implementar `app/logging_config.py` (`configure_logging`, `redact_sensitive`, `SDK_LOGGERS`) (D1, D2, D7) y verificar que pasan los tests de 2.2.
+- [x] 2.3 Implementar `app/logging_config.py` (`configure_logging`, `redact_sensitive`, `SDK_LOGGERS`) (D1, D2, D7) y verificar que pasan los tests de 2.2.
 
 ## 3. Correlación por petición
 

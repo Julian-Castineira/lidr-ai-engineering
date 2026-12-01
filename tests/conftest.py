@@ -388,6 +388,16 @@ class FakeLiteLLM:
         return [call["model"] for call in self.calls]
 
 
+@pytest.fixture(autouse=True)
+def reset_structured_logging() -> Iterator[None]:
+    """Cada test empieza y acaba con structlog sin configurar y sin el handler de la app."""
+    from app.logging_config import reset_logging
+
+    reset_logging()
+    yield
+    reset_logging()
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
