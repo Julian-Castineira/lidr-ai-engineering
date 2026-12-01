@@ -98,7 +98,7 @@
 
 ## 8. Tests live
 
-- [ ] 8.1 Añadir `tests/live/test_gateway_live.py`, con skip si falta la clave correspondiente:
+- [x] 8.1 Añadir `tests/live/test_gateway_live.py`, con skip si falta la clave correspondiente:
   - Anthropic por la pasarela (`acomplete` y `stream`): proveedor `anthropic`, tokens y coste;
   - Gemini directo (cadena `gemini/gemini-3.5-flash-lite`): texto, tokens y coste, también en streaming (resuelve la pregunta abierta del diseño);
   - fallback forzado (principal `anthropic/claude-modelo-inexistente`): responde Gemini con `fallback_used`.

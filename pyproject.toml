@@ -32,7 +32,9 @@ markers = [
 ]
 filterwarnings = [
     # Tipos internos de LiteLLM (TypedDict con ReadOnly) al generar sus esquemas de pydantic.
-    "ignore:Item .* is using the `ReadOnly` qualifier:UserWarning",
+    "ignore:Items? .* (is|are) using the `ReadOnly` qualifier:UserWarning",
+    # LiteLLM 1.111 accede a model_fields por instancia (aviso interno de pydantic 2.11+).
+    "ignore:Accessing the 'model_.*' attribute on the instance is deprecated",
 ]
 
 [tool.ruff]
