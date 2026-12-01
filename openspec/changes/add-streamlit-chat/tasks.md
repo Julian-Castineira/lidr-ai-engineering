@@ -76,7 +76,7 @@
   - que pasan los tests de 6.1;
   - que no usa `unsafe_allow_html`;
   - que no contiene ninguna clave ni `st.secrets`.
-- [ ] 6.3 Añadir `streamlit_app.py` a la comprobación de mypy (comando documentado) y verificar que `uv run mypy app experiments streamlit_app.py` pasa en modo strict.
+- [x] 6.3 Añadir `streamlit_app.py` a la comprobación de mypy (comando documentado) y verificar que `uv run mypy app experiments streamlit_app.py` pasa en modo strict.
 
 ## 7. Test live
 
@@ -88,12 +88,12 @@
 
 ## 8. Documentación
 
-- [ ] 8.1 Actualizar `README.md`:
+- [x] 8.1 Actualizar `README.md`:
   - sección «Interfaz de chat» con `uv run streamlit run streamlit_app.py`;
   - estructura con `streamlit_app.py`;
   - comando de mypy;
   - variables `CHAT_*`.
-- [ ] 8.2 Actualizar `CLAUDE.md` (estructura y comandos) y el `context` de `openspec/config.yaml` (Streamlit en el stack, `streamlit_app.py` y prompt v2). Verificar que `openspec validate add-streamlit-chat --strict` pasa.
+- [x] 8.2 Actualizar `CLAUDE.md` (estructura y comandos) y el `context` de `openspec/config.yaml` (Streamlit en el stack, `streamlit_app.py` y prompt v2). Verificar que `openspec validate add-streamlit-chat --strict` pasa.
 
 ## 9. Verificación final
 

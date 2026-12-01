@@ -31,6 +31,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Prompts versionados (nombre.vN.md)
 │   └── services/          # Lógica de negocio; llm_service.py es el acceso a Claude
+├── streamlit_app.py       # Interfaz de chat del estimador (Streamlit)
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
 │   ├── unit/              # Tests sin red ni API key (LLM simulado)
@@ -43,7 +44,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, SDK oficial `anthropic` 2.x (API `2026-10-21`), Pydantic Settings, pytest, ruff y mypy. Modelo por defecto: `claude-haiku-5-5`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, SDK oficial `anthropic` 2.x (API `2026-10-21`), Pydantic Settings, pytest, ruff y mypy. Modelo por defecto: `claude-haiku-5-5`.
 
 ## Índice de entregas
 
@@ -67,13 +68,13 @@ Calidad (sin red ni API key):
 uv run pytest                # tests unitarios; el smoke test real queda excluido
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy app experiments
+uv run mypy app experiments streamlit_app.py
 ```
 
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # smoke test y una estimación real
+uv run pytest -m live                         # smoke test, streaming y una estimación real
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -101,6 +102,16 @@ En Windows con Git Bash, si el texto lleva acentos y la respuesta es 400 («erro
 | `POST /api/v1/estimate` | `{estimation, model, provider, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
 
 Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones o configuración) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`.
+
+### Interfaz de chat (Streamlit)
+
+```bash
+uv run streamlit run streamlit_app.py         # abre http://localhost:8501
+```
+
+Pega la transcripción de una reunión y la estimación aparece en streaming; después puedes hacer repreguntas («¿y sin el blog?»), que se envían con el historial completo. La barra lateral muestra el system prompt, las estimaciones de ejemplo del contexto y las métricas de la última llamada (modelo, tokens, latencia, coste y motivo de finalización). La interfaz usa los mismos servicios y el mismo system prompt que el endpoint, sin necesidad de levantar FastAPI, y lee la API key de `.env`.
+
+Cada repregunta reenvía el system prompt y el historial, así que el coste crece por turno. `CHAT_MAX_TURNS` (6 por defecto) y `CHAT_MAX_FOLLOWUP_CHARS` (2.000) lo acotan: una conversación completa cuesta menos de 0,02 USD.
 
 La memoria de cada entrega indica cómo probar lo añadido en esa sesión.
 
