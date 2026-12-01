@@ -158,7 +158,7 @@ Usa `127.0.0.1` y no `localhost` en `CACHE_URL`: en Windows `localhost` prueba p
 
 Los registros son eventos estructurados ([structlog](https://www.structlog.org/)) con un nombre (`event`), un nivel, una marca de tiempo ISO 8601 en UTC y sus campos.
 - **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
-- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones.
+- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones.
 
 **Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. En el chat, cada mensaje enviado lleva el suyo.
 

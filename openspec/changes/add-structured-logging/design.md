@@ -124,6 +124,11 @@ Ver `proposal.md` (Why). Estado de partida:
 - [Reescribir unos 10 ficheros de tests] → Cambio mecánico. Los tests ganan precisión porque comprueban campos y no subcadenas.
 - [El contexto podría no propagarse a algún hilo o tarea] → Tests explícitos para la caché en hilo y para el streaming del chat.
 - [Uvicorn reconfigura sus loggers al arrancar] → `configure_logging` se llama en el lifespan, después del arranque de uvicorn, y redirige sus loggers a la raíz.
+  - Consecuencia, verificada en la prueba manual: las dos líneas que uvicorn emite antes del lifespan («Started server process» y «Waiting for application startup») salen en su formato propio.
+  - Se acepta: no contienen datos ni pertenecen a ninguna petición.
+  - Alternativas descartadas:
+    - configurar el registro al importar `app.main`: leería la configuración real (`.env`) también en los tests;
+    - `--log-config` de uvicorn: obligaría a mantener la configuración del registro en dos sitios.
 - [Más volumen de INFO por los eventos `llm_call_started`] → Se acota con `LOG_LEVEL=WARNING`.
 - [Los experimentos de la Sesión 1 no llaman a `configure_logging`] → structlog usa su configuración por defecto, con salida legible por consola. No se garantiza el formato JSON fuera del servicio, y no hace falta.
 

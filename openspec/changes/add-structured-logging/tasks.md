@@ -55,8 +55,8 @@
 
 ## 7. Verificación final
 
-- [ ] 7.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones, y `uv run pytest -m live` sin fallos.
-- [ ] 7.2 Probar a mano con la API real: `APP_ENV=production uv run uvicorn app.main:app` y dos `POST /api/v1/estimate` idénticos con `X-Request-ID`. Filtrar la salida con `jq` por cada `request_id` y comprobar:
+- [x] 7.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones, y `uv run pytest -m live` sin fallos.
+- [x] 7.2 Probar a mano con la API real: `APP_ENV=production uv run uvicorn app.main:app` y dos `POST /api/v1/estimate` idénticos con `X-Request-ID`. Filtrar la salida con `jq` por cada `request_id` y comprobar:
   - la secuencia `llm_call_started` → `llm_call_completed` → `llm_cache_store` → `estimation_completed` en la primera;
   - `llm_cache_hit` → `estimation_completed` en la segunda;
   - que no aparece contenido.
