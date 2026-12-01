@@ -202,7 +202,7 @@ El sistema SHALL ofrecer una variante asíncrona de la consulta a la Messages AP
 - **THEN** ambas terminan en menos de 400 ms en total
 
 ### Requirement: Selección de proveedor por configuración
-El sistema SHALL leer el proveedor de LLM de `LLM_PROVIDER`, con `anthropic` como valor por defecto y único admitido, e incluirlo en la información que acompaña a cada resultado.
+El sistema SHALL leer el proveedor principal de LLM de `LLM_PROVIDER`, con `anthropic` como valor por defecto y `anthropic` o `gemini` como únicos valores admitidos. El cliente nativo de la Messages API SHALL informar siempre `anthropic` como proveedor en sus resultados, porque solo habla con Anthropic. La selección y el encadenamiento de proveedores para la aplicación corresponden a la pasarela multiproveedor.
 
 #### Scenario: Proveedor por defecto
 - **GIVEN** un entorno sin `LLM_PROVIDER`
@@ -213,3 +213,40 @@ El sistema SHALL leer el proveedor de LLM de `LLM_PROVIDER`, con `anthropic` com
 - **GIVEN** un entorno con `LLM_PROVIDER` `openai`
 - **WHEN** se carga la configuración
 - **THEN** la carga falla con un error de validación que nombra `LLM_PROVIDER`
+
+#### Scenario: Cliente nativo con otro proveedor principal
+- **GIVEN** `LLM_PROVIDER` `gemini`
+- **WHEN** se consulta con el cliente nativo de la Messages API indicando el modelo `claude-haiku-5-5`
+- **THEN** el resultado informa `provider` `anthropic`
+
+### Requirement: Consulta en streaming
+El sistema SHALL ofrecer una consulta a la Messages API que entregue el texto de la respuesta en fragmentos a medida que se genera y que, al agotarse, exponga el mismo contrato de resultado o de error tipado que la consulta síncrona. Acepta los mismos parámetros que la síncrona, incluido un historial multiturno.
+
+#### Scenario: Fragmentos y resultado final
+- **GIVEN** un proveedor que genera «Hola», « mundo» y termina con `end_turn`, 10.000 tokens de entrada y 2.000 de salida
+- **WHEN** se consume la consulta en streaming hasta el final
+- **THEN** se obtienen los fragmentos «Hola» y « mundo» en ese orden
+- **AND** el resultado final contiene el texto «Hola mundo», el modelo exacto, el `id`, `stop_reason` `end_turn`, los tokens, `latency_ms` no negativa y `cost_usd` 0,002
+
+#### Scenario: Resultado antes de terminar
+- **WHEN** se consulta el resultado de una consulta en streaming que aún no se ha consumido por completo
+- **THEN** el resultado todavía no está disponible y se indica así, sin bloquear ni llamar de nuevo al proveedor
+
+#### Scenario: Error al abrir el stream
+- **GIVEN** un proveedor que responde 401, 429 tras agotar los reintentos, o no responde dentro del timeout
+- **WHEN** se consume la consulta en streaming
+- **THEN** no se entrega ningún fragmento y el resultado es el mismo error tipado que devolvería la consulta síncrona, sin propagar la excepción
+
+#### Scenario: Error a mitad del stream
+- **GIVEN** un proveedor que entrega un fragmento y después pierde la conexión
+- **WHEN** se consume la consulta en streaming
+- **THEN** se entrega el primer fragmento, la iteración termina sin propagar la excepción y el resultado es un error tipado de categoría `connection`
+
+#### Scenario: Negativa y API key ausente
+- **WHEN** se consulta en streaming sin `ANTHROPIC_API_KEY` o el proveedor declina la petición
+- **THEN** el resultado es un error tipado de categoría `configuration` o `refusal`, respectivamente, y sin API key no se llama al proveedor
+
+#### Scenario: Respuesta truncada en streaming
+- **GIVEN** un proveedor que termina con `stop_reason` `max_tokens`
+- **WHEN** se consume la consulta en streaming
+- **THEN** el resultado final informa `stop_reason` `max_tokens` y se registra un aviso de respuesta truncada, igual que en la consulta síncrona

@@ -7,7 +7,11 @@ requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.14.0",
     "fastapi>=0.165.0",
+    "litellm==1.111.1",
     "pydantic-settings>=2.16.3",
+    "redis>=8.2.0",
+    "streamlit>=1.67.0",
+    "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -26,7 +30,13 @@ pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-m 'not live' -ra"
 markers = [
-    "live: llamadas reales a la API de Anthropic (con coste); se activan con `pytest -m live`",
+    "live: llamadas reales a las APIs de Anthropic y Gemini (con coste); se activan con `pytest -m live`",
+]
+filterwarnings = [
+    # Tipos internos de LiteLLM (TypedDict con ReadOnly) al generar sus esquemas de pydantic.
+    "ignore:Items? .* (is|are) using the `ReadOnly` qualifier:UserWarning",
+    # LiteLLM 1.111 accede a model_fields por instancia (aviso interno de pydantic 2.11+).
+    "ignore:Accessing the 'model_.*' attribute on the instance is deprecated",
 ]
 
 [tool.ruff]

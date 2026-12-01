@@ -1,25 +1,22 @@
-"""Acceso a Claude mediante la Messages API de Anthropic.
+"""Acceso nativo a Claude mediante la Messages API de Anthropic (API 2026-10-21).
 
-Único módulo de la aplicación que depende del SDK de Anthropic: el resto consume
-`QueryResult` / `QueryError`.
+Único módulo de la aplicación que depende del SDK de Anthropic: lo usan los experimentos de la
+Sesión 1. El endpoint y el chat usan la pasarela multiproveedor (`llm_gateway.py`).
 """
 
-import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import anthropic
+import structlog
 from anthropic.types import Message, MessageParam
 
 from app.config import Effort, Settings, get_settings
 from app.services.pricing import calculate_cost, load_pricing
 from app.services.schemas import ErrorType, QueryError, QueryResult
 
-logger = logging.getLogger(__name__)
-
-# Tipo del cliente asíncrono para el resto de capas, que no importan el SDK.
-AsyncLLMClient = anthropic.AsyncAnthropic
+logger = structlog.get_logger(__name__)
 
 
 def _api_key(settings: Settings) -> str | None:
@@ -144,6 +141,86 @@ async def acall_raw(
     return _to_result(response, request["model"], latency_ms, settings)
 
 
+class TextStream:
+    """Texto de una respuesta en fragmentos y, al agotarse, su resultado tipado.
+
+    Es iterable una sola vez: la petición se abre al empezar a iterar y una segunda
+    iteración no produce nada. `result` vale None hasta que el stream se agota; después
+    es el mismo `QueryResult` / `QueryError` que devolvería `call_raw`. Los errores del
+    proveedor, también a mitad del stream, terminan la iteración sin propagarse.
+    """
+
+    def __init__(
+        self,
+        request: dict[str, Any] | None,
+        *,
+        client: anthropic.Anthropic | None,
+        settings: Settings,
+        result: QueryResult | QueryError | None = None,
+    ) -> None:
+        self._request = request
+        self._client = client
+        self._settings = settings
+        self._result = result
+        self._started = False
+
+    @property
+    def result(self) -> QueryResult | QueryError | None:
+        return self._result
+
+    def __iter__(self) -> Iterator[str]:
+        if self._started or self._request is None:
+            return
+        self._started = True
+        request = self._request
+        client = self._client or build_client(self._settings)
+        start = time.perf_counter()
+        try:
+            with client.messages.stream(**request) as stream:
+                yield from stream.text_stream
+                response = stream.get_final_message()
+        except anthropic.AnthropicError as exc:
+            self._result = _failed_call(exc, request["model"])
+            return
+        latency_ms = (time.perf_counter() - start) * 1000
+        self._result = _to_result(response, request["model"], latency_ms, self._settings)
+
+
+def stream_raw(
+    messages: Sequence[MessageParam],
+    *,
+    model: str | None = None,
+    system: str | None = None,
+    max_tokens: int | None = None,
+    effort: Effort | None = None,
+    client: anthropic.Anthropic | None = None,
+    settings: Settings | None = None,
+) -> TextStream:
+    """Consulta en streaming con la misma petición, métricas y errores que `call_raw`.
+
+    La latencia cubre desde la apertura hasta el final del stream. Los reintentos del SDK
+    solo aplican al abrirlo: un corte a mitad no se reintenta (el texto ya se entregó).
+    """
+    settings = settings or get_settings()
+    if settings.anthropic_api_key is None:
+        return TextStream(None, client=client, settings=settings, result=_missing_key_error())
+    request = _build_request(
+        messages,
+        model=model,
+        system=system,
+        max_tokens=max_tokens,
+        temperature=None,
+        top_p=None,
+        top_k=None,
+        effort=effort,
+        stop_sequences=None,
+        thinking=None,
+        api_version=None,
+        settings=settings,
+    )
+    return TextStream(request, client=client, settings=settings)
+
+
 def _missing_key_error() -> QueryError:
     return QueryError(
         error="Falta la variable ANTHROPIC_API_KEY (configúrala en .env).",
@@ -153,7 +230,12 @@ def _missing_key_error() -> QueryError:
 
 def _failed_call(exc: anthropic.AnthropicError, requested_model: str) -> QueryError:
     error = map_error(exc)
-    logger.warning("Llamada a %s fallida: %s (%s)", requested_model, error.error_type, error.error)
+    logger.warning(
+        "llm_native_call_failed",
+        model=requested_model,
+        error_type=error.error_type,
+        status_code=error.status_code,
+    )
     return error
 
 
@@ -351,7 +433,7 @@ def _to_result(
     # stop_reason se comprueba antes de leer el contenido.
     if response.stop_reason == "refusal":
         category = response.stop_details.category if response.stop_details else None
-        logger.warning("El modelo declinó la petición (refusal, categoría %s)", category)
+        logger.warning("llm_refusal", provider="anthropic", category=category)
         return QueryError(
             error=f"El modelo declinó la petición (categoría: {category or 'no informada'}).",
             error_type="refusal",
@@ -362,8 +444,10 @@ def _to_result(
     thinking = [block.thinking for block in response.content if block.type == "thinking"]
     if response.stop_reason == "max_tokens":
         logger.warning(
-            "Respuesta truncada: se alcanzó max_tokens (%s tokens de salida)",
-            response.usage.output_tokens,
+            "llm_response_truncated",
+            provider="anthropic",
+            model=response.model,
+            output_tokens=response.usage.output_tokens,
         )
 
     usage = response.usage
@@ -381,7 +465,7 @@ def _to_result(
     return QueryResult(
         content=text,
         model=response.model,
-        provider=settings.provider,
+        provider="anthropic",  # cliente nativo: solo habla con Anthropic
         id=response.id,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,

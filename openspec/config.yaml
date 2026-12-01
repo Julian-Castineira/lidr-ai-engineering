@@ -6,32 +6,47 @@ context: |
   anterior y puede añadir funcionalidades o refactorizar el código existente. main contiene
   siempre la versión acumulada; el profesor evalúa cada sesión por separado.
   Arquitectura y estructura: una sola estructura evolutiva de la aplicación. Paquete app/ en
-  la raíz: app/main.py (FastAPI: lifespan que valida la configuración y crea un único
-  cliente asíncrono, /health y routers bajo /api/v1), app/config.py (Pydantic Settings),
+  la raíz: app/main.py (FastAPI: lifespan que valida la configuración y crea la pasarela
+  de LLM, /health y routers bajo /api/v1), app/config.py (Pydantic Settings),
   app/routers/ con endpoints finos, app/schemas/ con los contratos HTTP, app/context/ con el
   conocimiento precargado (CAG; punto de sustitución por RAG), app/prompts/ con prompts
   versionados (nombre.vN.md) y app/services/ con la lógica, incluidas las llamadas al LLM
-  (llm_service.py es el único módulo de app/ que importa el SDK de Anthropic; ofrece
-  variantes síncronas y asíncronas). Servicio actual: POST /api/v1/estimate (estimador de
-  proyectos a partir de la transcripción de una reunión). experiments/ para scripts de
-  experimentación; memoria de cada entrega en docs/sesiones/sesion-NN.md; ejercicios
+  (llm_gateway.py es el único módulo que importa LiteLLM: pasarela multiproveedor con
+  reintentos y fallback propios, consulta asíncrona y en streaming, usada por el endpoint y
+  el chat, con caché exact-match de respuestas en app/services/cache.py, en memoria o en
+  Redis; llm_service.py es el único que importa el SDK de Anthropic, cliente nativo para
+  los experimentos). Servicio actual: POST /api/v1/estimate (estimador de proyectos a
+  partir de la transcripción de una reunión) y una interfaz de chat en streamlit_app.py
+  (raíz) que consume los servicios directamente, con historial multiturno acotado; ambos
+  comparten el system prompt vigente (estimation_system.v2.md). experiments/ para scripts
+  de experimentación; memoria de cada entrega en docs/sesiones/sesion-NN.md; ejercicios
   independientes en ejercicios/sesion-NN/.
   Stack y versiones: Python 3.11+ (3.12 en .python-version) gestionado con uv
   (pyproject.toml + uv.lock, sin build backend); FastAPI 0.165 y uvicorn 0.54;
   anthropic 2.x (usa httpx2, que también usa el TestClient de Starlette),
-  pydantic-settings 2.x; dev: pytest (tests asíncronos con el plugin de anyio), ruff y
-  mypy en modo strict.
-  Modelos de IA y proveedores: Anthropic (Messages API); LLM_PROVIDER solo admite
-  anthropic hasta que la Sesión 3 añada la abstracción de proveedores. Modelo por defecto
-  claude-haiku-5-5; claude-haiku-4-5-20251001 solo como modelo legacy de experimentos.
+  pydantic-settings 2.x, streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
+  litellm==1.111.1 (versión exacta; se importa con LITELLM_MODE=PRODUCTION y el mapa de
+  precios local), redis-py 8 (Redis 8.12 opcional vía docker-compose.yml, CACHE_URL; sin
+  él la caché es en memoria), structlog 26 (registro estructurado en app/logging_config.py:
+  consola en development y JSON en test/production, LOG_FORMAT; request_id por petición vía
+  X-Request-ID y por turno del chat; eventos llm_call_started/completed/failed; tests de
+  registro con structlog.testing.capture_logs); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
+  modo strict.
+  Modelos de IA y proveedores: Anthropic y Google Gemini a través de la pasarela. Principal
+  LLM_PROVIDER + LLM_MODEL (anthropic / claude-haiku-5-5) y respaldos en LLM_FALLBACK_MODELS
+  (gemini/gemini-3.5-flash-lite; none los desactiva), con ANTHROPIC_API_KEY y GEMINI_API_KEY.
+  claude-haiku-4-5-20251001 solo como modelo legacy de experimentos. Costes con la tabla
+  propia de pricing.py, no con la de LiteLLM.
   Modelo, parámetros y precios en configuración (variables LLM_*), nunca en el código de
-  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*).
-  Nunca se registran transcripciones ni salidas del modelo. El SDK 2.x usa la API 2026-10-21, que elimina temperature/top_p/top_k en todos
-  los modelos; solo las llamadas legacy de experiments/ usan la API 2023-06-01.
+  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*, CHAT_*).
+  Nunca se registran transcripciones ni salidas del modelo. El SDK 2.x usa la API
+  2026-10-21, que elimina temperature/top_p/top_k en todos los modelos; solo las llamadas
+  legacy de experiments/ usan la API 2023-06-01. LiteLLM envía a Anthropic la 2023-06-01 (no
+  configurable): la pasarela no envía parámetros de muestreo.
   claude-haiku-5-5 rechaza además budget_tokens (razonamiento adaptativo con effort).
   Testing: pytest con el LLM simulado (sin red ni API key) en tests/unit; smoke test real
   en tests/live con el marcador live, excluido por defecto (uv run pytest -m live).
-  Calidad: ruff check, ruff format --check y mypy app experiments.
+  Calidad: ruff check, ruff format --check y mypy app experiments streamlit_app.py.
   Convenciones: artefactos de OpenSpec y mensajes de commit en español; código e
   identificadores en inglés. Rama sesion-NN por sesión, PR a main, tag entrega-sesion-NN
   al entregar y merge commit sin squash ni rebase; ramas chore/<descripción> para lo demás.

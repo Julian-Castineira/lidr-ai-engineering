@@ -4,14 +4,17 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
-# Solo Anthropic hasta que la Sesión 3 introduzca la abstracción de proveedores.
-Provider = Literal["anthropic"]
+Provider = Literal["anthropic", "gemini"]
+PROVIDERS: tuple[Provider, ...] = ("anthropic", "gemini")
+# Valor de LLM_FALLBACK_MODELS que desactiva los respaldos (vacía cuenta como no definida).
+NO_FALLBACK = "none"
 AppEnv = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+LogFormat = Literal["auto", "console", "json"]
 HourlyRate = Annotated[Decimal, Field(gt=0)]
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
@@ -34,6 +37,7 @@ class Settings(BaseSettings):
 
     # Nombre estándar de la variable, sin prefijo: es el que también lee el SDK.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
     model: str = "claude-haiku-5-5"
     # Sin valor por defecto: claude-haiku-5-5 rechaza cualquier temperatura distinta de 1.
     temperature: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -50,10 +54,17 @@ class Settings(BaseSettings):
     pricing_json: str | None = None
     # Alias explícito para que el error de validación nombre LLM_PROVIDER y no el campo.
     provider: Provider = Field(default="anthropic", validation_alias="LLM_PROVIDER")
+    # Respaldos de la pasarela, en orden: "proveedor/modelo" separados por comas, o "none".
+    fallback_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["gemini/gemini-3.5-flash-lite"],
+        validation_alias="LLM_FALLBACK_MODELS",
+    )
 
     # Variables de la aplicación: se leen sin el prefijo LLM_.
     app_env: AppEnv = Field(default="development", validation_alias="APP_ENV")
     log_level: LogLevel = Field(default="INFO", validation_alias="LOG_LEVEL")
+    # auto: consola legible en development y JSON (una línea por evento) en test y production.
+    log_format: LogFormat = Field(default="auto", validation_alias="LOG_FORMAT")
     # Tarifas en EUR/h por rol para el contexto del estimador (JSON en el entorno).
     estimation_hourly_rates: dict[str, HourlyRate] = Field(
         default_factory=lambda: dict(DEFAULT_HOURLY_RATES),
@@ -63,6 +74,46 @@ class Settings(BaseSettings):
     estimation_max_transcription_chars: int = Field(
         default=60_000, ge=50, validation_alias="ESTIMATION_MAX_TRANSCRIPTION_CHARS"
     )
+    # Límites del chat (streamlit_app.py): cada repregunta reenvía el historial completo.
+    chat_max_turns: int = Field(default=6, ge=1, validation_alias="CHAT_MAX_TURNS")
+    chat_max_followup_chars: int = Field(
+        default=2_000, ge=1, validation_alias="CHAT_MAX_FOLLOWUP_CHARS"
+    )
+    # Caché exact-match de respuestas del LLM (en memoria, o Redis si se define CACHE_URL).
+    cache_enabled: bool = Field(default=True, validation_alias="CACHE_ENABLED")
+    cache_ttl_s: int = Field(default=86_400, ge=1, validation_alias="CACHE_TTL_S")
+    # Secreta: la URL de Redis puede llevar contraseña.
+    cache_url: SecretStr | None = Field(default=None, validation_alias="CACHE_URL")
+    cache_max_entries: int = Field(default=256, ge=1, validation_alias="CACHE_MAX_ENTRIES")
+
+    @field_validator("fallback_models", mode="before")
+    @classmethod
+    def _split_fallback_models(cls, value: object) -> object:
+        if isinstance(value, str):
+            if value.strip().lower() == NO_FALLBACK:
+                return []
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("fallback_models")
+    @classmethod
+    def _check_fallback_models(cls, value: list[str]) -> list[str]:
+        for item in value:
+            provider, _, model = item.partition("/")
+            if provider not in PROVIDERS or not model:
+                raise ValueError(
+                    f"{item!r} no es un respaldo válido: usa proveedor/modelo con proveedor "
+                    f"{' o '.join(PROVIDERS)}, o {NO_FALLBACK!r} para desactivarlos."
+                )
+        return value
+
+    def api_key_for(self, provider: Provider) -> SecretStr | None:
+        return self.anthropic_api_key if provider == "anthropic" else self.gemini_api_key
+
+
+def api_key_variable(provider: Provider) -> str:
+    """Nombre de la variable de entorno con la clave del proveedor."""
+    return f"{provider.upper()}_API_KEY"
 
 
 @lru_cache

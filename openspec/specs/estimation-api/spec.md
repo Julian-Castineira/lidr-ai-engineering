@@ -39,12 +39,22 @@ El servicio MUST rechazar con 422, sin consultar al LLM, un cuerpo sin `transcri
 - **THEN** la respuesta es 400 y no se realiza ninguna llamada al LLM
 
 ### Requirement: Contrato de la respuesta de estimación
-La respuesta 200 SHALL contener `estimation`, `model` (el modelo exacto que sirvió la respuesta), `provider`, `usage` con `input_tokens`, `output_tokens` y `total_tokens`, `finish_reason`, `latency_ms`, `cost_usd` (nulo si el modelo no tiene precio configurado) y `created_at` en ISO 8601 con zona horaria UTC.
+La respuesta 200 SHALL contener `estimation`, `model`, `provider`, `fallback_used`, `cache_hit`, `usage` (`input_tokens`, `output_tokens`, `total_tokens`), `finish_reason`, `latency_ms`, `cost_usd` (nulo si el modelo no tiene precio) y `created_at` en ISO 8601 UTC. `model` y `provider` identifican quién generó la respuesta. `fallback_used` y `cache_hit` indican si respondió un respaldo o si salió de la caché.
 
 #### Scenario: Campos y métricas
 - **GIVEN** un LLM que informa 4.000 tokens de entrada y 1.000 de salida con el modelo `claude-haiku-5-5`
 - **WHEN** se obtiene una estimación
-- **THEN** la respuesta incluye `model` `claude-haiku-5-5`, `provider` `anthropic`, `usage.total_tokens` 5.000, `latency_ms` no negativa, `cost_usd` 0,0009 y `created_at` en UTC
+- **THEN** la respuesta incluye `model` `claude-haiku-5-5`, `provider` `anthropic`, `fallback_used` falso, `cache_hit` falso, `usage.total_tokens` 5.000, `latency_ms` no negativa, `cost_usd` 0,0009 y `created_at` en UTC
+
+#### Scenario: Estimación servida por el respaldo
+- **GIVEN** un proveedor principal que responde 529 y un respaldo `gemini-3.5-flash-lite` que responde con una estimación
+- **WHEN** se obtiene una estimación
+- **THEN** la respuesta es 200 con `provider` `gemini`, `model` `gemini-3.5-flash-lite` y `fallback_used` verdadero
+
+#### Scenario: Estimación repetida servida por la caché
+- **GIVEN** una estimación correcta ya obtenida para una transcripción
+- **WHEN** se envía de nuevo la misma transcripción
+- **THEN** la respuesta es 200 con la misma `estimation`, `cache_hit` verdadero y `cost_usd` 0, y no se llama al LLM
 
 #### Scenario: Modelo sin precio configurado
 - **GIVEN** un LLM que responde con un modelo ausente de la tabla de precios
@@ -64,7 +74,7 @@ La respuesta SHALL informar `finish_reason` con un valor independiente del prove
 - **AND** se registra un aviso de truncado
 
 ### Requirement: Traducción de errores del proveedor a HTTP
-El servicio SHALL responder a los fallos del LLM con un código HTTP según su categoría y un cuerpo `{"detail": {"error_type", "message"}}`, cuyo mensaje es genérico y MUST NOT incluir la API key, trazas ni el mensaje literal del proveedor.
+El servicio SHALL responder a los fallos del LLM con un código HTTP según su categoría y un cuerpo `{"detail": {"error_type", "message"}}`. El mensaje es genérico y MUST NOT incluir la API key, trazas ni el mensaje literal del proveedor.
 
 #### Scenario: Negativa del modelo
 - **WHEN** el LLM declina la petición
@@ -73,6 +83,10 @@ El servicio SHALL responder a los fallos del LLM con un código HTTP según su c
 #### Scenario: Límite de peticiones o configuración inválida
 - **WHEN** el LLM devuelve un error de categoría `rate_limit` o `configuration`
 - **THEN** la respuesta es 503 con esa categoría en `error_type`
+
+#### Scenario: Todos los proveedores fallan
+- **WHEN** fallan el proveedor principal y todos los respaldos
+- **THEN** la respuesta es 503 con `error_type` `all_providers_failed`
 
 #### Scenario: Timeout del proveedor
 - **WHEN** el LLM no responde dentro del timeout configurado
@@ -98,10 +112,10 @@ El servicio SHALL publicar su esquema OpenAPI y una interfaz interactiva en `/do
 - **THEN** la respuesta es 200 y el esquema incluye `POST /api/v1/estimate` con sus modelos de petición y respuesta y `GET /health`
 
 ### Requirement: Validación de la configuración al arrancar
-El servicio MUST negarse a arrancar, con un error que nombre la variable afectada y sin revelar valores secretos, si falta `ANTHROPIC_API_KEY` o si alguna variable de configuración es inválida.
+El servicio MUST negarse a arrancar si falta la API key del proveedor principal o si alguna variable de configuración es inválida, con un error que nombre la variable afectada y sin revelar valores secretos. Si a un respaldo le falta su API key, SHALL arrancar sin ese respaldo y registrar un aviso que nombre la variable.
 
 #### Scenario: API key ausente
-- **GIVEN** un entorno sin `ANTHROPIC_API_KEY`
+- **GIVEN** `LLM_PROVIDER` `anthropic` y un entorno sin `ANTHROPIC_API_KEY`
 - **WHEN** se arranca el servicio
 - **THEN** el arranque falla con un error que nombra `ANTHROPIC_API_KEY`
 
@@ -110,12 +124,17 @@ El servicio MUST negarse a arrancar, con un error que nombre la variable afectad
 - **WHEN** se arranca el servicio
 - **THEN** el arranque falla con un error de validación que nombra `LLM_PROVIDER`
 
+#### Scenario: Respaldo sin clave
+- **GIVEN** un entorno con `ANTHROPIC_API_KEY`, sin `GEMINI_API_KEY` y con el respaldo de Gemini por defecto
+- **WHEN** se arranca el servicio
+- **THEN** el servicio arranca, registra un aviso que nombra `GEMINI_API_KEY` y atiende las estimaciones solo con el proveedor principal
+
 ### Requirement: Registro por estimación sin datos de la transcripción
-El servicio SHALL registrar una línea por cada estimación con el modelo, los tokens, la latencia, el coste, el motivo de finalización y la versión del prompt (o la categoría del error si falla), y MUST NOT registrar el contenido de la transcripción ni de la estimación.
+El servicio SHALL registrar una línea por cada estimación con el proveedor, el modelo, si se usó un respaldo, si salió de la caché, los tokens, la latencia, el coste, el motivo de finalización y la versión del prompt. Si la estimación falla, registrará en su lugar la categoría del error. MUST NOT registrar el contenido de la transcripción ni de la estimación.
 
 #### Scenario: Estimación registrada
 - **WHEN** se completa una estimación
-- **THEN** se emite un registro con modelo, tokens, latencia, coste, `finish_reason` y versión del prompt, y ningún registro contiene el texto de la transcripción
+- **THEN** se emite un registro con proveedor, modelo, uso de respaldo, acierto de caché, tokens, latencia, coste, `finish_reason` y versión del prompt, y ningún registro contiene el texto de la transcripción
 
 #### Scenario: Error registrado
 - **WHEN** una estimación falla por un error del proveedor

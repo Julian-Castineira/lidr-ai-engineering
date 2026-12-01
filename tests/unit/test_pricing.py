@@ -1,6 +1,5 @@
-import logging
-
 import pytest
+from structlog.testing import capture_logs
 
 from app.services.pricing import PRICING, calculate_cost, load_pricing
 
@@ -44,12 +43,14 @@ def test_prompt_at_threshold_uses_lower_tier() -> None:
     assert cost == pytest.approx(0.01)
 
 
-def test_unknown_model_returns_none_with_warning(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.WARNING):
+def test_unknown_model_returns_none_with_warning() -> None:
+    with capture_logs() as events:
         cost = calculate_cost("claude-desconocido", input_tokens=10, output_tokens=10)
 
     assert cost is None
-    assert "claude-desconocido" in caplog.text
+    assert [(e["event"], e["log_level"], e["model"]) for e in events] == [
+        ("pricing_missing", "warning", "claude-desconocido")
+    ]
 
 
 def test_fallback_model_is_used_when_served_model_is_unknown() -> None:

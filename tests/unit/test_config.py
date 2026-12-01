@@ -34,6 +34,15 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LOG_LEVEL",
         "ESTIMATION_HOURLY_RATES",
         "ESTIMATION_MAX_TRANSCRIPTION_CHARS",
+        "CHAT_MAX_TURNS",
+        "CHAT_MAX_FOLLOWUP_CHARS",
+        "GEMINI_API_KEY",
+        "LLM_FALLBACK_MODELS",
+        "CACHE_ENABLED",
+        "CACHE_TTL_S",
+        "CACHE_URL",
+        "CACHE_MAX_ENTRIES",
+        "LOG_FORMAT",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -168,6 +177,15 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("ESTIMATION_HOURLY_RATES", '{"desarrollo": -10}'),
         ("ESTIMATION_HOURLY_RATES", "{}"),
         ("ESTIMATION_MAX_TRANSCRIPTION_CHARS", "49"),
+        ("CHAT_MAX_TURNS", "0"),
+        ("CHAT_MAX_FOLLOWUP_CHARS", "0"),
+        ("LLM_FALLBACK_MODELS", "gpt-4o"),
+        ("LLM_FALLBACK_MODELS", "openai/gpt-4o"),
+        ("LLM_FALLBACK_MODELS", "gemini/"),
+        ("CACHE_TTL_S", "0"),
+        ("CACHE_MAX_ENTRIES", "0"),
+        ("CACHE_ENABLED", "quizas"),
+        ("LOG_FORMAT", "xml"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -179,3 +197,104 @@ def test_invalid_app_values_name_the_variable(
 
     # El error nombra la variable de entorno tal como se escribe en .env.
     assert variable in str(exc_info.value)
+
+
+def test_chat_defaults() -> None:
+    settings = make_settings()
+
+    assert settings.chat_max_turns == 6
+    assert settings.chat_max_followup_chars == 2_000
+
+
+def test_chat_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CHAT_MAX_TURNS", "3")
+    monkeypatch.setenv("CHAT_MAX_FOLLOWUP_CHARS", "500")
+    settings = make_settings()
+
+    assert settings.chat_max_turns == 3
+    assert settings.chat_max_followup_chars == 500
+
+
+def test_provider_accepts_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+    assert make_settings().provider == "gemini"
+
+
+def test_gemini_key_is_optional_and_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make_settings().gemini_api_key is None
+
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    settings = make_settings()
+
+    assert settings.gemini_api_key is not None
+    assert settings.gemini_api_key.get_secret_value() == FAKE_KEY
+    assert FAKE_KEY not in repr(settings)
+
+
+def test_fallback_models_default() -> None:
+    assert make_settings().fallback_models == ["gemini/gemini-3.5-flash-lite"]
+
+
+def test_fallback_models_are_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "LLM_FALLBACK_MODELS", " gemini/gemini-3.5-flash-lite , anthropic/claude-haiku-4-5-20251001"
+    )
+
+    assert make_settings().fallback_models == [
+        "gemini/gemini-3.5-flash-lite",
+        "anthropic/claude-haiku-4-5-20251001",
+    ]
+
+
+def test_none_disables_the_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "none")
+
+    assert make_settings().fallback_models == []
+
+
+def test_empty_fallback_models_use_the_default(tmp_path: Path) -> None:
+    # Como el resto de variables: vacía en .env equivale a no definida.
+    env_file = tmp_path / ".env"
+    env_file.write_text("LLM_FALLBACK_MODELS=\n", encoding="utf-8")
+
+    settings = Settings(_env_file=env_file)  # type: ignore[call-arg]
+    assert settings.fallback_models == ["gemini/gemini-3.5-flash-lite"]
+
+
+def test_cache_defaults() -> None:
+    settings = make_settings()
+
+    assert settings.cache_enabled is True
+    assert settings.cache_ttl_s == 86_400
+    assert settings.cache_url is None
+    assert settings.cache_max_entries == 256
+
+
+def test_cache_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CACHE_ENABLED", "false")
+    monkeypatch.setenv("CACHE_TTL_S", "60")
+    monkeypatch.setenv("CACHE_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("CACHE_MAX_ENTRIES", "10")
+    settings = make_settings()
+
+    assert settings.cache_enabled is False
+    assert settings.cache_ttl_s == 60
+    assert settings.cache_url is not None
+    assert settings.cache_url.get_secret_value() == "redis://localhost:6379/0"
+    assert settings.cache_max_entries == 10
+
+
+def test_cache_url_with_password_is_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CACHE_URL", "redis://:contrasena-de-prueba@localhost:6379/0")
+    settings = make_settings()
+
+    assert "contrasena-de-prueba" not in repr(settings)
+    assert "contrasena-de-prueba" not in settings.model_dump_json()
+
+
+def test_log_format_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make_settings().log_format == "auto"
+
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    assert make_settings().log_format == "json"

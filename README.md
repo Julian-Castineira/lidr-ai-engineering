@@ -26,11 +26,13 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 ├── app/                   # Aplicación (paquete Python)
 │   ├── main.py            # FastAPI: arranque, /health y routers bajo /api/v1
 │   ├── config.py          # Configuración desde variables de entorno / .env
+│   ├── logging_config.py  # Registro estructurado (structlog) y X-Request-ID
 │   ├── routers/           # Endpoints finos: validan, delegan en services y traducen errores
 │   ├── schemas/           # Contratos HTTP (petición y respuesta)
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Prompts versionados (nombre.vN.md)
-│   └── services/          # Lógica de negocio; llm_service.py es el acceso a Claude
+│   └── services/          # Lógica; llm_gateway.py (LiteLLM con fallback) y llm_service.py (SDK)
+├── streamlit_app.py       # Interfaz de chat del estimador (Streamlit)
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
 │   ├── unit/              # Tests sin red ni API key (LLM simulado)
@@ -40,10 +42,11 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 ├── ejercicios/            # Solo ejercicios independientes de la aplicación (sesion-NN/)
 ├── openspec/              # Specs de la aplicación y cambios por sesión
 ├── pyproject.toml         # Proyecto y dependencias (uv)
+├── docker-compose.yml     # Redis local para la caché de respuestas (opcional)
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, SDK oficial `anthropic` 2.x (API `2026-10-21`), Pydantic Settings, pytest, ruff y mypy. Modelo por defecto: `claude-haiku-5-5`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -51,6 +54,7 @@ Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, SDK
 |--------|-------------|------|----|-----|---------|--------|
 | 01 | LLMs y setup: cliente de la Messages API de Anthropic con métricas, errores tipados y experimentos de parámetros | `sesion-01` | [#2](https://github.com/Julian-Castineira/lidr-ai-engineering/pull/2) | [`entrega-sesion-01`](https://github.com/Julian-Castineira/lidr-ai-engineering/tree/entrega-sesion-01) | [sesion-01.md](docs/sesiones/sesion-01.md) | Entregada |
 | 02 | Arquitectura CAG: API FastAPI que estima proyectos a partir de la transcripción de una reunión, con ejemplos y tarifas precargados en el contexto | `sesion-02` | [#4](https://github.com/Julian-Castineira/lidr-ai-engineering/pull/4) | [`entrega-sesion-02`](https://github.com/Julian-Castineira/lidr-ai-engineering/tree/entrega-sesion-02) | [sesion-02.md](docs/sesiones/sesion-02.md) | Entregada |
+| 03 | Wrappers de modelos: chat en Streamlit con streaming, pasarela multiproveedor (LiteLLM) con fallback a Gemini, caché de respuestas y registro estructurado con trazabilidad por petición | `sesion-03` | [#5](https://github.com/Julian-Castineira/lidr-ai-engineering/pull/5) | [`entrega-sesion-03`](https://github.com/Julian-Castineira/lidr-ai-engineering/tree/entrega-sesion-03) | [sesion-03.md](docs/sesiones/sesion-03.md) | Entregada |
 
 ## Cómo ejecutar
 
@@ -67,13 +71,13 @@ Calidad (sin red ni API key):
 uv run pytest                # tests unitarios; el smoke test real queda excluido
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy app experiments
+uv run mypy app experiments streamlit_app.py
 ```
 
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # smoke test y una estimación real
+uv run pytest -m live                         # Anthropic, Gemini, fallback real y una estimación
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -83,7 +87,7 @@ uv run python -m experiments.01_basic         # ver experiments/ para el resto (
 uv run uvicorn app.main:app --reload          # http://127.0.0.1:8000, documentación en /docs
 ```
 
-Sin `ANTHROPIC_API_KEY` el servicio no arranca. Cada estimación hace una llamada al modelo (menos de 0,003 USD):
+Sin la clave del proveedor principal (`ANTHROPIC_API_KEY` por defecto) el servicio no arranca. Cada estimación hace una llamada al modelo (menos de 0,003 USD con Haiku):
 
 ```bash
 curl -s http://127.0.0.1:8000/health
@@ -98,9 +102,96 @@ En Windows con Git Bash, si el texto lleva acentos y la respuesta es 400 («erro
 | Endpoint | Respuesta |
 |---|---|
 | `GET /health` | `{status, version, environment}` |
-| `POST /api/v1/estimate` | `{estimation, model, provider, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
+| `POST /api/v1/estimate` | `{estimation, model, provider, fallback_used, cache_hit, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
 
-Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones o configuración) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`.
+Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones, configuración o `all_providers_failed`) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`. Todas las respuestas llevan la cabecera `X-Request-ID`.
+
+### Proveedores y fallback
+
+El endpoint y el chat llaman al LLM a través de una pasarela (`app/services/llm_gateway.py`) que usa [LiteLLM](https://docs.litellm.ai/) como interfaz común para Anthropic y Google Gemini.
+
+La cadena de modelos se configura en `.env`:
+- **Principal:** `LLM_PROVIDER` + `LLM_MODEL`, por defecto `anthropic` / `claude-haiku-5-5`.
+- **Respaldos:** `LLM_FALLBACK_MODELS`, por defecto `gemini/gemini-3.5-flash-lite`. El valor `none` los desactiva.
+- **Claves:** cada proveedor necesita la suya (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`). Un respaldo sin clave se omite con un aviso al arrancar.
+
+| Error del proveedor | Qué hace la pasarela |
+|---|---|
+| Autenticación, permiso, petición inválida o negativa del modelo | Lo devuelve: no se esquiva con otro proveedor |
+| Límite de peticiones (429), timeout o conexión | Reintenta el mismo modelo (`LLM_MAX_RETRIES`, con espera exponencial) y después pasa al siguiente |
+| Caída del proveedor (5xx) o modelo no disponible | Pasa al siguiente modelo de inmediato |
+| Fallan todos | `all_providers_failed` (HTTP 503) |
+
+La respuesta indica qué proveedor respondió (`provider`) y si hubo fallback (`fallback_used`). En streaming, el fallback solo se aplica antes del primer fragmento.
+
+El fallback no se delega en el `Router` de LiteLLM porque este cambia de proveedor también ante un error de autenticación, lo que ocultaría una clave mal configurada.
+
+**Privacidad y coste:**
+- Con fallback, la transcripción se envía también al proveedor de respaldo (Google).
+- Gemini 3.5 Flash-Lite cuesta 0,30 / 2,50 USD por millón de tokens de entrada / salida (Haiku 5.5: 0,10 / 0,50), unos 0,006 USD por estimación.
+
+### Caché de respuestas
+
+Una petición idéntica a otra reciente se sirve desde una caché exact-match, sin llamar al LLM: la respuesta llega en milisegundos, con `cache_hit: true` y `cost_usd: 0`.
+
+**Clave:** un SHA-256 de la cadena de modelos, el system prompt, los mensajes (con los espacios normalizados), `max_tokens` y `effort`. Como el system prompt incluye la versión del prompt, las tarifas y los ejemplos, cambiar cualquiera invalida la caché sin hacer nada más.
+
+**Qué se guarda:** solo respuestas completas (`finish_reason: stop`) del proveedor principal. No se guardan respuestas truncadas, negativas, errores ni respuestas del respaldo, para no fijar una respuesta dada durante una caída.
+
+**Dónde se guarda:**
+- Por defecto, en la memoria del proceso: `CACHE_MAX_ENTRIES` entradas, con caducidad `CACHE_TTL_S` (24 h).
+- Para compartirla entre el servicio y el chat, y entre reinicios, en Redis:
+
+  ```bash
+  docker compose up -d redis                 # Redis 8.12 en 127.0.0.1:6379, sin persistencia en disco
+  # y en .env: CACHE_URL=redis://127.0.0.1:6379/0
+  uv run pytest -m live tests/live/test_cache_live.py   # comprueba la caché contra ese Redis
+  docker compose down
+  ```
+
+Usa `127.0.0.1` y no `localhost` en `CACHE_URL`: en Windows `localhost` prueba primero IPv6 (`::1`), donde Redis no escucha, y cada conexión nueva pierde ese intento (unos 0,5 s con el timeout de la caché).
+
+**Si la caché falla** (Redis caído, timeout o entrada ilegible), se registra el aviso `llm_cache_unavailable` y la consulta sigue contra el LLM: la caché nunca rompe el servicio.
+
+**Privacidad:** la caché conserva estimaciones derivadas de transcripciones durante el TTL. Redis es local y no escribe en disco, y los registros nunca incluyen el contenido ni la clave completa. `CACHE_ENABLED=false` la desactiva.
+
+### Registros y trazabilidad
+
+Los registros son eventos estructurados ([structlog](https://www.structlog.org/)) con un nombre (`event`), un nivel, una marca de tiempo ISO 8601 en UTC y sus campos.
+- **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
+- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones.
+
+**Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. En el chat, cada mensaje enviado lleva el suyo.
+
+| Evento | Cuándo | Campos principales |
+|---|---|---|
+| `llm_call_started` | Antes de cada intento contra un proveedor | `provider`, `model`, `attempt` |
+| `llm_call_completed` | Respuesta recibida | `provider`, `model`, `attempt`, `latency_ms`, `input_tokens`, `output_tokens`, `cost_usd`, `finish_reason`, `fallback_used`, `streaming` |
+| `llm_call_failed` (WARNING) | Intento fallido | `provider`, `model`, `attempt`, `error_type`, `status_code`, `action` (`retry`, `rotate` o `propagate`) |
+| `llm_cache_hit` / `llm_cache_store` / `llm_cache_unavailable` | Caché de respuestas | `key` (8 caracteres), `backend`, `provider`, `model` |
+| `estimation_completed` / `estimation_failed` | Fin de una estimación del endpoint | métricas de la respuesta, `cache_hit`, `prompt_version` o `error_type` |
+| `estimation_chat_completed` / `estimation_chat_failed` | Fin de un turno del chat | las mismas métricas y `turn` |
+
+Ejemplo: seguir una petición de principio a fin.
+
+```bash
+APP_ENV=production uv run uvicorn app.main:app 2> app.log
+curl -s -X POST http://127.0.0.1:8000/api/v1/estimate -H "X-Request-ID: demo-1" \
+  -H "Content-Type: application/json" -d '{"transcription": "..."}'
+jq -c 'select(.request_id == "demo-1") | {event, provider, model, latency_ms, cost_usd, cache_hit}' app.log
+```
+
+**Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas ni claves. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `prompt`, `system` o `estimation` se sustituye por `[REDACTED]`.
+
+### Interfaz de chat (Streamlit)
+
+```bash
+uv run streamlit run streamlit_app.py         # abre http://localhost:8501
+```
+
+Pega la transcripción de una reunión y la estimación aparece en streaming; después puedes hacer repreguntas («¿y sin el blog?»), que se envían con el historial completo. La barra lateral muestra el system prompt, las estimaciones de ejemplo del contexto y las métricas de la última llamada (proveedor, modelo, uso de respaldo, tokens, latencia, coste y motivo de finalización). La interfaz usa la misma pasarela y el mismo system prompt que el endpoint, sin necesidad de levantar FastAPI, y lee las API keys de `.env`.
+
+Cada repregunta reenvía el system prompt y el historial, así que el coste crece por turno. `CHAT_MAX_TURNS` (6 por defecto) y `CHAT_MAX_FOLLOWUP_CHARS` (2.000) lo acotan: una conversación completa cuesta menos de 0,02 USD.
 
 La memoria de cada entrega indica cómo probar lo añadido en esa sesión.
 
