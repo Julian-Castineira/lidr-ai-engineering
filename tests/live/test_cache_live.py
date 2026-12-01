@@ -25,12 +25,11 @@ def client() -> Iterator[redis.Redis]:
         connection.ping()
     except redis.RedisError:
         pytest.skip(f"Redis no responde en {REDIS_URL} (docker compose up -d redis)")
-    created: list[str] = []
     yield connection
-    for key in connection.scan_iter("llm-cache:*"):
-        created.append(key)
-    if created:
-        connection.delete(*created)
+    # Base 15, reservada a esta prueba: se borran todas las claves de la caché que haya creado.
+    keys = list(connection.scan_iter("llm-cache:*"))
+    if keys:
+        connection.delete(*keys)
 
 
 def test_store_lookup_and_ttl_in_real_redis(client: redis.Redis) -> None:

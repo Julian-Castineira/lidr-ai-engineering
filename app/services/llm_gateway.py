@@ -205,7 +205,7 @@ class LLMGateway:
         if cache is None:
             return await self._acomplete_chain(messages, system, max_tokens, effort)
         # La caché es síncrona (Redis por red): se consulta fuera del event loop.
-        key = self._cache_key(messages, system, max_tokens, effort)
+        key = self._cache_key(cache, messages, system, max_tokens, effort)
         hit = await anyio.to_thread.run_sync(cache.lookup, key)
         if hit is not None:
             return hit
@@ -257,7 +257,7 @@ class LLMGateway:
         """Consulta en streaming: caché, y si falla, reintentos y fallback solo hasta el
         primer fragmento."""
         cache_key = (
-            self._cache_key(messages, system, max_tokens, effort)
+            self._cache_key(self._cache, messages, system, max_tokens, effort)
             if self._cache is not None and self._configuration_error is None
             else None
         )
@@ -273,14 +273,14 @@ class LLMGateway:
 
     def _cache_key(
         self,
+        cache: ResponseCache,
         messages: Sequence[ChatMessage],
         system: str | None,
         max_tokens: int | None,
         effort: Effort | None,
     ) -> str:
-        assert self._cache is not None
         # Parámetros efectivos: pedir el valor por defecto da la misma clave que no pedirlo.
-        return self._cache.key(
+        return cache.key(
             chain=[route.litellm_model for route in self._routes],
             system=system,
             messages=messages,

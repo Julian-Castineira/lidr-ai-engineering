@@ -1,6 +1,7 @@
 """Caché de respuestas: backends, clave, reglas de guardado y fail-open."""
 
 import logging
+import threading
 from typing import Any
 
 import pytest
@@ -270,3 +271,29 @@ def test_build_redis_without_connecting(settings: Settings) -> None:
 
     assert cache is not None
     assert cache.backend_name == "redis"
+
+
+def test_memory_cache_is_thread_safe() -> None:
+    # FastAPI consulta la caché desde hilos: escrituras y lecturas concurrentes no deben
+    # fallar ni superar el máximo de entradas.
+    cache = InMemoryCache(max_entries=50)
+    errors: list[Exception] = []
+
+    def worker(worker_id: int) -> None:
+        try:
+            for index in range(200):
+                key = f"{worker_id}-{index}"
+                cache.set(key, "valor", ttl_s=60)
+                cache.get(key)
+                cache.get(f"{(worker_id + 1) % 8}-{index}")
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(worker_id,)) for worker_id in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert len(cache._entries) == 50

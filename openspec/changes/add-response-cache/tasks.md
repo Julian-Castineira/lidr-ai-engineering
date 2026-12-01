@@ -90,7 +90,7 @@
   - con Redis parado, el servicio sigue respondiendo y avisa de `llm_cache_unavailable`.
 
   Anotar latencias y coste evitado.
-- [ ] 9.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
+- [x] 9.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
 
 ## Workflow follow-up
 

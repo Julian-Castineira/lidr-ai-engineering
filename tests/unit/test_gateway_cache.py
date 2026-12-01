@@ -190,3 +190,23 @@ async def test_cache_logs_carry_no_content(
     assert "llm_cache_hit" in caplog.text
     assert "Ana Pérez" not in caplog.text
     assert ANSWER not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_expired_entry_calls_the_provider_and_is_replaced(settings: Settings) -> None:
+    now = [1_000.0]
+    cache = ResponseCache(InMemoryCache(16, clock=lambda: now[0]), ttl_s=60)
+    renewed = "Estimación renovada"
+    fake = FakeLiteLLM({PRIMARY: [make_model_response(ANSWER), make_model_response(renewed)]})
+    llm = gateway(settings, fake, cache)
+
+    await ask(llm)
+    now[0] += 61  # pasada la caducidad
+    after_expiry = await ask(llm)
+    again = await ask(llm)
+
+    assert len(fake.calls) == 2
+    assert isinstance(after_expiry, QueryResult)
+    assert (after_expiry.cache_hit, after_expiry.content) == (False, renewed)
+    assert isinstance(again, QueryResult)
+    assert (again.cache_hit, again.content) == (True, renewed)
