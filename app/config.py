@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     estimation_max_transcription_chars: int = Field(
         default=60_000, ge=50, validation_alias="ESTIMATION_MAX_TRANSCRIPTION_CHARS"
     )
+    # Límites del chat (streamlit_app.py): cada repregunta reenvía el historial completo.
+    chat_max_turns: int = Field(default=6, ge=1, validation_alias="CHAT_MAX_TURNS")
+    chat_max_followup_chars: int = Field(
+        default=2_000, ge=1, validation_alias="CHAT_MAX_FOLLOWUP_CHARS"
+    )
 
 
 @lru_cache

@@ -2,19 +2,19 @@
 
 ## 1. Dependencias
 
-- [ ] 1.1 Añadir `uv add streamlit` (1.67.0, vigente en PyPI el 2026-12-01) y verificar:
+- [x] 1.1 Añadir `uv add streamlit` (1.67.0, vigente en PyPI el 2026-12-01) y verificar:
   - que `uv.lock` se actualiza;
   - que `uv run python -c "import streamlit; from streamlit.testing.v1 import AppTest"` funciona;
   - que `uv run pytest` sigue en verde (185 tests).
 
 ## 2. Configuración
 
-- [ ] 2.1 Escribir tests de `Settings` y verificar rojo:
+- [x] 2.1 Escribir tests de `Settings` y verificar rojo:
   - `CHAT_MAX_TURNS` (6) y `CHAT_MAX_FOLLOWUP_CHARS` (2.000) por defecto;
   - lectura sin prefijo;
   - valores menores que 1 rechazados nombrando la variable.
-- [ ] 2.2 Ampliar `app/config.py` con `chat_max_turns` y `chat_max_followup_chars` (con `validation_alias`) y verificar que pasan los tests de 2.1.
-- [ ] 2.3 Documentar las dos variables en `.env.example` y verificar que pasa `test_env_example_matches_settings`.
+- [x] 2.2 Ampliar `app/config.py` con `chat_max_turns` y `chat_max_followup_chars` (con `validation_alias`) y verificar que pasan los tests de 2.1.
+- [x] 2.3 Documentar las dos variables en `.env.example` y verificar que pasa `test_env_example_matches_settings`.
 
 ## 3. Mensajes de error compartidos
 
