@@ -80,7 +80,7 @@
 
 ## 7. Test live
 
-- [ ] 7.1 Añadir `tests/live/test_stream_live.py`:
+- [x] 7.1 Añadir `tests/live/test_stream_live.py`:
   - `stream_raw` real con `max_tokens` bajo y `effort` `low`, con skip si no hay clave;
   - comprobar que llega más de un fragmento, que el resultado es `QueryResult` con tokens y coste, y que el texto concatenado coincide con `result.content`.
 
