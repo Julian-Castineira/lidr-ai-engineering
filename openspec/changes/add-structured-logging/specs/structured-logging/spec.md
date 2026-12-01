@@ -29,7 +29,7 @@ El sistema SHALL emitir cada evento con su nombre, su nivel, una marca de tiempo
 - **THEN** la carga de la configuración falla con un error que nombra `LOG_FORMAT`
 
 ### Requirement: Registros de terceros unificados y acotados
-Los registros de bibliotecas de terceros (servidor HTTP, LiteLLM, clientes HTTP y SDK) SHALL salir con el mismo formato y la misma marca de tiempo que los de la aplicación. Los de los SDK, los clientes HTTP y LiteLLM MUST NOT bajar de WARNING aunque `LOG_LEVEL` sea `DEBUG`.
+Desde que arranca la aplicación, los registros de bibliotecas de terceros (servidor HTTP, LiteLLM, clientes HTTP y SDK) SHALL salir con el mismo formato y la misma marca de tiempo que los de la aplicación. Las líneas que el servidor HTTP emite antes de arrancarla quedan fuera de este requisito. Los de los SDK, los clientes HTTP y LiteLLM MUST NOT bajar de WARNING aunque `LOG_LEVEL` sea `DEBUG`.
 
 #### Scenario: Registro de una biblioteca en JSON
 - **GIVEN** el formato JSON

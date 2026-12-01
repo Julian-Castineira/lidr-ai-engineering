@@ -95,6 +95,9 @@ def test_startup_with_gemini_as_primary_requires_its_key(
         pass
 
 
+# Los tests de este fichero usan caplog a propósito, y no structlog.testing.capture_logs:
+# comprueban la salida real tras configurar el registro en el lifespan (structlog sobre
+# logging estándar), no solo los eventos emitidos.
 def test_startup_without_backup_key_warns_and_serves(
     use_settings: Callable[[Callable[[], Settings]], None], caplog: pytest.LogCaptureFixture
 ) -> None:

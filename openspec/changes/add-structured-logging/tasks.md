@@ -62,7 +62,7 @@
   - que no aparece contenido.
 
   Anotar un ejemplo de salida para la memoria.
-- [ ] 7.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
+- [x] 7.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
 
 ## Workflow follow-up
 

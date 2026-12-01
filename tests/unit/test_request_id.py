@@ -100,3 +100,31 @@ def test_full_app_returns_the_request_id(use_settings: Callable[[Settings], None
 
     assert generated.headers["X-Request-ID"]
     assert propagated.headers["X-Request-ID"] == "peticion.42"
+
+
+@pytest.mark.anyio
+async def test_request_id_with_newline_is_replaced_at_asgi_level() -> None:
+    # El cliente HTTP de los tests no envía cabeceras con saltos de línea: se llama al
+    # middleware ASGI directamente con la cabecera ya en el scope.
+    sent: list[dict[str, object]] = []
+    seen: list[object] = []
+
+    async def inner_app(scope: object, receive: object, send: object) -> None:
+        seen.append(structlog.contextvars.get_contextvars().get("request_id"))
+        await send({"type": "http.response.start", "status": 200, "headers": []})  # type: ignore[operator]
+        await send({"type": "http.response.body", "body": b""})  # type: ignore[operator]
+
+    async def receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b""}
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "headers": [(b"x-request-id", b"abc\ninyectado")]}
+    await RequestIdMiddleware(inner_app)(scope, receive, send)  # type: ignore[arg-type]
+
+    headers = dict(sent[0]["headers"])  # type: ignore[call-overload]
+    request_id = headers[b"x-request-id"].decode()
+    assert request_id != "abc\ninyectado"
+    assert "\n" not in request_id
+    assert seen == [request_id]
