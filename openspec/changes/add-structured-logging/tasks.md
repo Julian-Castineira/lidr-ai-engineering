@@ -39,7 +39,7 @@
 
   Verificar rojo y luego verde.
 - [x] 4.2 Migrar `app/services/cache.py`, `estimation_service.py`, `llm_service.py` y `pricing.py` a eventos estructurados (D3), adaptando a `capture_logs` sus tests (caché, endpoint, registro del chat, consulta nativa, streaming nativo y precios). Verificar que se conservan los nombres de evento, los campos y la ausencia de contenido.
-- [ ] 4.3 Escribir la prueba de punta a punta sin contenido y verificarla: una estimación con LiteLLM simulado, `LOG_FORMAT=json` y `LOG_LEVEL=DEBUG`, en la que ninguna línea contiene la transcripción, la estimación ni la API key.
+- [x] 4.3 Escribir la prueba de punta a punta sin contenido y verificarla: una estimación con LiteLLM simulado, `LOG_FORMAT=json` y `LOG_LEVEL=DEBUG`, en la que ninguna línea contiene la transcripción, la estimación ni la API key.
 
 ## 5. Chat
 
