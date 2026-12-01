@@ -245,7 +245,7 @@ def test_success_is_logged_without_transcription(
         "latency_ms=",
         "cost_usd=0.0009",
         "finish_reason=stop",
-        "prompt_version=v1",
+        "prompt_version=v2",
     ):
         assert field in logged
     assert "Ana Pérez" not in logged

@@ -4,7 +4,7 @@ import pytest
 
 from app.config import Settings
 from app.context.examples import ESTIMATION_EXAMPLES
-from app.services.estimation_service import build_estimation_prompt
+from app.services.estimation_service import PROMPTS_DIR, build_estimation_prompt
 
 TRANSCRIPTION = (
     "Cliente: queremos una landing para captar alumnos, conectada a HubSpot, y un blog "
@@ -99,10 +99,35 @@ def test_construction_is_deterministic(settings: Settings) -> None:
 
 
 def test_prompt_version(settings: Settings) -> None:
-    assert build_estimation_prompt(TRANSCRIPTION, settings=settings).prompt_version == "v1"
+    assert build_estimation_prompt(TRANSCRIPTION, settings=settings).prompt_version == "v2"
 
 
 def test_no_unfilled_placeholders(settings: Settings) -> None:
     system = build_estimation_prompt(TRANSCRIPTION, settings=settings).system
 
     assert "$" not in system
+
+
+def test_followup_section_comes_after_output_format(settings: Settings) -> None:
+    system = build_estimation_prompt(TRANSCRIPTION, settings=settings).system
+
+    output_format = system.index("## Formato de salida")
+    followups = system.index("## Repreguntas")
+    restrictions = system.index("## Restricciones")
+    assert output_format < followups < restrictions
+    assert "estimación revisada completa" in system
+
+
+def _prompt_lines(version: str) -> list[str]:
+    path = PROMPTS_DIR / f"estimation_system.{version}.md"
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def test_v2_only_adds_the_followup_section() -> None:
+    v1 = _prompt_lines("v1")
+    v2 = _prompt_lines("v2")
+
+    start = v2.index("## Repreguntas")
+    end = v2.index("## Restricciones")
+    assert v2[:start] + v2[end:] == v1
+    assert "## Repreguntas" not in v1

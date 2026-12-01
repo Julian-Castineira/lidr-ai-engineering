@@ -37,12 +37,12 @@
 
 ## 5. Contexto: prompt v2 y conversación del chat
 
-- [ ] 5.1 Escribir tests y verificar rojo:
+- [x] 5.1 Escribir tests y verificar rojo:
   - `PROMPT_VERSION` es `v2`;
   - el system prompt incluye la sección «Repreguntas» después de «Formato de salida»;
   - se mantienen el orden rol → tarifas → ejemplos → formato y el resto de tests de `build_estimation_prompt`;
   - `estimation_system.v1.md` se puede cargar y no contiene «Repreguntas».
-- [ ] 5.2 Crear `app/prompts/estimation_system.v2.md` (v1 + sección «Repreguntas») y cambiar `PROMPT_VERSION` a `v2`. Verificar que pasan los tests de 5.1 y los existentes de contexto y endpoint.
+- [x] 5.2 Crear `app/prompts/estimation_system.v2.md` (v1 + sección «Repreguntas») y cambiar `PROMPT_VERSION` a `v2`. Verificar que pasan los tests de 5.1 y los existentes de contexto y endpoint.
 - [ ] 5.3 Escribir tests de `build_chat_request` y verificar rojo:
   - solo la transcripción: un mensaje idéntico al `user_message` del endpoint y el mismo `system`;
   - con repregunta: orden usuario/asistente/usuario;

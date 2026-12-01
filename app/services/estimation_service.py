@@ -15,7 +15,7 @@ from app.services.schemas import QueryError, QueryResult
 logger = logging.getLogger(__name__)
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 TRANSCRIPTION_TAG = "transcripcion"
 
 FinishReason = Literal["stop", "length", "other"]
