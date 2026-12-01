@@ -47,11 +47,11 @@
 
 ## 6. Documentación
 
-- [ ] 6.1 Actualizar `README.md`:
+- [x] 6.1 Actualizar `README.md`:
   - sección «Registros y trazabilidad»: formato según `APP_ENV` y `LOG_FORMAT`, eventos y campos, `X-Request-ID` y ejemplo con `jq` filtrando por `request_id`;
   - stack (structlog);
   - cabecera `X-Request-ID` en la tabla del endpoint.
-- [ ] 6.2 Actualizar `CLAUDE.md` (estructura con `logging_config.py`) y el `context` de `openspec/config.yaml` (structlog, eventos y `request_id`). Verificar que pasa `openspec validate add-structured-logging --strict`.
+- [x] 6.2 Actualizar `CLAUDE.md` (estructura con `logging_config.py`) y el `context` de `openspec/config.yaml` (structlog, eventos y `request_id`). Verificar que pasa `openspec validate add-structured-logging --strict`.
 
 ## 7. Verificación final
 

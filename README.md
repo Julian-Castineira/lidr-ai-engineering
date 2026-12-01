@@ -26,6 +26,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 ├── app/                   # Aplicación (paquete Python)
 │   ├── main.py            # FastAPI: arranque, /health y routers bajo /api/v1
 │   ├── config.py          # Configuración desde variables de entorno / .env
+│   ├── logging_config.py  # Registro estructurado (structlog) y X-Request-ID
 │   ├── routers/           # Endpoints finos: validan, delegan en services y traducen errores
 │   ├── schemas/           # Contratos HTTP (petición y respuesta)
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
@@ -45,7 +46,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -102,7 +103,7 @@ En Windows con Git Bash, si el texto lleva acentos y la respuesta es 400 («erro
 | `GET /health` | `{status, version, environment}` |
 | `POST /api/v1/estimate` | `{estimation, model, provider, fallback_used, cache_hit, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
 
-Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones, configuración o `all_providers_failed`) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`.
+Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones, configuración o `all_providers_failed`) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`. Todas las respuestas llevan la cabecera `X-Request-ID`.
 
 ### Proveedores y fallback
 
@@ -152,6 +153,34 @@ Usa `127.0.0.1` y no `localhost` en `CACHE_URL`: en Windows `localhost` prueba p
 **Si la caché falla** (Redis caído, timeout o entrada ilegible), se registra el aviso `llm_cache_unavailable` y la consulta sigue contra el LLM: la caché nunca rompe el servicio.
 
 **Privacidad:** la caché conserva estimaciones derivadas de transcripciones durante el TTL. Redis es local y no escribe en disco, y los registros nunca incluyen el contenido ni la clave completa. `CACHE_ENABLED=false` la desactiva.
+
+### Registros y trazabilidad
+
+Los registros son eventos estructurados ([structlog](https://www.structlog.org/)) con un nombre (`event`), un nivel, una marca de tiempo ISO 8601 en UTC y sus campos.
+- **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
+- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones.
+
+**Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. En el chat, cada mensaje enviado lleva el suyo.
+
+| Evento | Cuándo | Campos principales |
+|---|---|---|
+| `llm_call_started` | Antes de cada intento contra un proveedor | `provider`, `model`, `attempt` |
+| `llm_call_completed` | Respuesta recibida | `provider`, `model`, `attempt`, `latency_ms`, `input_tokens`, `output_tokens`, `cost_usd`, `finish_reason`, `fallback_used`, `streaming` |
+| `llm_call_failed` (WARNING) | Intento fallido | `provider`, `model`, `attempt`, `error_type`, `status_code`, `action` (`retry`, `rotate` o `propagate`) |
+| `llm_cache_hit` / `llm_cache_store` / `llm_cache_unavailable` | Caché de respuestas | `key` (8 caracteres), `backend`, `provider`, `model` |
+| `estimation_completed` / `estimation_failed` | Fin de una estimación del endpoint | métricas de la respuesta, `cache_hit`, `prompt_version` o `error_type` |
+| `estimation_chat_completed` / `estimation_chat_failed` | Fin de un turno del chat | las mismas métricas y `turn` |
+
+Ejemplo: seguir una petición de principio a fin.
+
+```bash
+APP_ENV=production uv run uvicorn app.main:app 2> app.log
+curl -s -X POST http://127.0.0.1:8000/api/v1/estimate -H "X-Request-ID: demo-1" \
+  -H "Content-Type: application/json" -d '{"transcription": "..."}'
+jq -c 'select(.request_id == "demo-1") | {event, provider, model, latency_ms, cost_usd, cache_hit}' app.log
+```
+
+**Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas ni claves. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `prompt`, `system` o `estimation` se sustituye por `[REDACTED]`.
 
 ### Interfaz de chat (Streamlit)
 

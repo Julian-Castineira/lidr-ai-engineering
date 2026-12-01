@@ -27,7 +27,10 @@ context: |
   pydantic-settings 2.x, streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
   litellm==1.111.1 (versión exacta; se importa con LITELLM_MODE=PRODUCTION y el mapa de
   precios local), redis-py 8 (Redis 8.12 opcional vía docker-compose.yml, CACHE_URL; sin
-  él la caché es en memoria); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
+  él la caché es en memoria), structlog 26 (registro estructurado en app/logging_config.py:
+  consola en development y JSON en test/production, LOG_FORMAT; request_id por petición vía
+  X-Request-ID y por turno del chat; eventos llm_call_started/completed/failed; tests de
+  registro con structlog.testing.capture_logs); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
   modo strict.
   Modelos de IA y proveedores: Anthropic y Google Gemini a través de la pasarela. Principal
   LLM_PROVIDER + LLM_MODEL (anthropic / claude-haiku-5-5) y respaldos en LLM_FALLBACK_MODELS
