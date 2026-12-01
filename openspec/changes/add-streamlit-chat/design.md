@@ -50,9 +50,11 @@ Ver `proposal.md` (Why). Estado de partida que condiciona el diseño:
 
 ### 3. Conversación construida en `estimation_service`
 
-- **Interfaz:** `build_chat_request(transcription, turns, *, settings) -> ChatRequest(system, messages, prompt_version)`.
-  - `turns` es la secuencia alternada asistente/usuario posterior a la transcripción.
+- **Interfaz:** `build_chat_request(history, *, settings) -> ChatRequest(system, messages, prompt_version)`.
+  - `history` es la conversación tal como la ve el usuario (`ChatMessage`: `role` y `content`, con la transcripción sin delimitar), terminada en su nuevo mensaje. Es la misma lista que guarda `st.session_state`, así que la interfaz no tiene que separar transcripción y turnos.
+  - Valida que la conversación empiece por el usuario, alterne roles y termine en un mensaje del usuario.
   - Reutiliza `build_estimation_prompt` para el system prompt y el primer mensaje, así que el system prompt es idéntico al del endpoint por construcción.
+  - El cálculo del system prompt se extrae a `build_system_prompt(*, num_examples, use_examples, settings)`, que `build_estimation_prompt` usa sin cambiar su comportamiento. Así la barra lateral muestra el system prompt vigente sin construir un prompt con una transcripción ficticia.
   - Las repreguntas pasan por la misma neutralización de `</transcripcion>`.
 - **Validación:**
   - Lanza `ChatInputError` (subclase de `ValueError`) con un mensaje apto para el usuario.
@@ -76,7 +78,9 @@ Ver `proposal.md` (Why). Estado de partida que condiciona el diseño:
 
 - **`st.session_state`:**
   - `messages`: lista de `{"role", "content"}` para pintar.
-  - `last_metrics`: `QueryResult` y `finish_reason` de la última llamada correcta, o `None`.
+  - `last_result`: `QueryResult` de la última llamada correcta (de él se derivan las métricas y el `finish_reason`), o `None`.
+- **Campo del chat:** `st.chat_input` con una clave fija (`key="chat_input"`). Sin ella, el cambio de texto de ayuda entre la transcripción y las repreguntas hace que Streamlit lo trate como otro campo.
+- **Tipos:** `llm_service` exporta los alias `LLMClient` y `LLMMessage` para que la interfaz y `estimation_service` no importen el SDK.
 - **Flujo por envío:**
   1. Validar con `build_chat_request`; si falla, `st.warning` y no se guarda nada.
   2. Pintar el mensaje del usuario.
@@ -100,7 +104,7 @@ Ver `proposal.md` (Why). Estado de partida que condiciona el diseño:
 ### 7. Tests
 
 - **`FakeClient` de `tests/conftest.py`:** se amplía con `messages.stream(**kwargs)`, que devuelve un context manager falso con `text_stream` (fragmentos configurables, o una excepción tras N fragmentos) y `get_final_message()` (un `Message` real creado con `make_message`).
-- **La app:** se prueba con `streamlit.testing.v1.AppTest.from_file("streamlit_app.py")`, haciendo monkeypatch de `llm_service.stream_raw` y de `get_settings`, sin red.
+- **La app:** se prueba con `streamlit.testing.v1.AppTest.from_file("streamlit_app.py")`, sin red. Se sustituyen `config.get_settings` y `llm_service.build_client` (este por el `FakeClient` con las respuestas del test) y se mantiene el `stream_raw` real, de modo que los tests de la interfaz cubren también la integración con el streaming. `st.cache_resource` se vacía entre tests.
 - **Typecheck:** mypy pasa a incluir `streamlit_app.py`.
 
 ## Risks / Trade-offs

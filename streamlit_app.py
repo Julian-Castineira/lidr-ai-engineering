@@ -20,7 +20,7 @@ from app.services.estimation_service import (
     log_chat_turn,
     to_finish_reason,
 )
-from app.services.schemas import ERROR_MESSAGES, QueryResult
+from app.services.schemas import ERROR_MESSAGES, QueryError, QueryResult
 
 st.set_page_config(page_title="Estimador CAG", page_icon="📋")
 
@@ -81,8 +81,10 @@ if prompt := st.chat_input(placeholder, key="chat_input"):
                     settings=settings,
                 )
                 st.write_stream(text_stream)
-                result = text_stream.result
-                assert result is not None  # el stream se ha consumido entero
+                # write_stream consume el stream entero; sin resultado sería un fallo interno.
+                result = text_stream.result or QueryError(
+                    error="El stream terminó sin resultado.", error_type="api"
+                )
                 turn = sum(1 for message in candidate if message["role"] == "user")
                 log_chat_turn(result, prompt_version=request.prompt_version, turn=turn)
                 if isinstance(result, QueryResult):

@@ -106,7 +106,7 @@
   - la API key sale de `.env`.
 
   Anotar las métricas mostradas.
-- [ ] 9.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
+- [x] 9.3 Definition of Done: tests en verde sin regresiones, documentación actualizada y specs coherentes con el código (`openspec-verify-change`).
 
 ## Workflow follow-up
 
