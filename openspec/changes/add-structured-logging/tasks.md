@@ -21,12 +21,12 @@
 
 ## 3. Correlación por petición
 
-- [ ] 3.1 Escribir tests de `RequestIdMiddleware` con la app completa y verificar rojo:
+- [x] 3.1 Escribir tests de `RequestIdMiddleware` con la app completa y verificar rojo:
   - sin cabecera: la respuesta lleva `X-Request-ID` y los eventos de la petición, incluidos los de la caché en hilo, llevan ese `request_id`;
   - con `abc-123`: se propaga en la respuesta y en los eventos;
   - con 200 caracteres o con un salto de línea: se genera uno nuevo y el valor recibido no aparece en los registros;
   - dos peticiones seguidas no comparten `request_id`.
-- [ ] 3.2 Implementar el middleware (D5), integrarlo en `app/main.py` junto con `configure_logging` en el lifespan, sustituyendo el `configure_logging` actual y su `SDK_LOGGERS`, y verificar que pasan los tests de 3.1 y los de `test_app.py`.
+- [x] 3.2 Implementar el middleware (D5), integrarlo en `app/main.py` junto con `configure_logging` en el lifespan, sustituyendo el `configure_logging` actual y su `SDK_LOGGERS`, y verificar que pasan los tests de 3.1 y los de `test_app.py`.
 
 ## 4. Eventos estructurados
 

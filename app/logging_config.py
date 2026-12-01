@@ -8,11 +8,15 @@ los campos con nombre sensible se sustituyen por `[REDACTED]` como segunda barre
 """
 
 import logging
+import re
 import sys
+import uuid
 from collections.abc import MutableMapping
 from typing import IO, Any, Literal
 
 import structlog
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.typing import Processor
 
 from app.config import Settings
@@ -117,3 +121,52 @@ def _remove_own_handlers(root: logging.Logger) -> None:
         if getattr(handler, _HANDLER_FLAG, False):
             root.removeHandler(handler)
             handler.close()
+
+
+REQUEST_ID_HEADER = "X-Request-ID"
+# Formato aceptado para un identificador recibido: evita inyectar texto en los registros.
+_VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def new_request_id() -> str:
+    return uuid.uuid4().hex
+
+
+class RequestIdMiddleware:
+    """Asocia un `request_id` a cada petición HTTP y lo devuelve en `X-Request-ID`.
+
+    Usa el de la cabecera si tiene un formato válido y si no genera uno. Se vincula con
+    `contextvars`, que llegan también a los hilos de `anyio.to_thread` y del threadpool de
+    Starlette. Middleware ASGI puro: no bufferiza ni envuelve la respuesta en otra tarea.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        incoming = _header(scope, REQUEST_ID_HEADER.lower())
+        valid = incoming is not None and _VALID_REQUEST_ID.fullmatch(incoming) is not None
+        request_id = incoming if valid and incoming is not None else new_request_id()
+
+        async def send_with_header(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+            await send(message)
+
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(request_id=request_id)
+        try:
+            await self._app(scope, receive, send_with_header)
+        finally:
+            structlog.contextvars.clear_contextvars()
+
+
+def _header(scope: Scope, name: str) -> str | None:
+    for key, value in scope.get("headers", []):
+        if key.decode("latin-1").lower() == name:
+            return str(value.decode("latin-1"))
+    return None
