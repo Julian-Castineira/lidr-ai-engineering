@@ -26,20 +26,20 @@
 
 ## 4. Módulo de caché
 
-- [ ] 4.1 Escribir tests de `InMemoryCache` con reloj falso y verificar rojo:
+- [x] 4.1 Escribir tests de `InMemoryCache` con reloj falso y verificar rojo:
   - guardar y leer;
   - entrada caducada tras el TTL;
   - descarte LRU con `max_entries` 2;
   - una lectura renueva el uso de la entrada.
-- [ ] 4.2 Escribir tests de `RedisCache` con un cliente falso y verificar rojo:
+- [x] 4.2 Escribir tests de `RedisCache` con un cliente falso y verificar rojo:
   - `set` con `ex=ttl` y el prefijo `llm-cache:`;
   - `get` de una entrada existente y de una ausente.
-- [ ] 4.3 Escribir tests de `ResponseCache` y verificar rojo:
+- [x] 4.3 Escribir tests de `ResponseCache` y verificar rojo:
   - **Clave:** misma consulta, misma clave; espacios normalizados; sensible a cada componente (modelo de la cadena, system, texto, rol, `max_tokens`, `effort`); 64 caracteres hexadecimales sin el texto de entrada.
   - **Reglas:** se guarda un resultado `stop` del principal; no se guardan `length`, `fallback_used`, `cache_hit` ni `QueryError`.
   - **Acierto:** el resultado recuperado mantiene el texto, el modelo, el proveedor y los tokens, con `cache_hit` verdadero, coste 0, 0 intentos y la latencia de la consulta.
   - **Fallos:** entrada ilegible, o backend que lanza al leer o al guardar, dan un fallo de caché con aviso `llm_cache_unavailable`, sin contenido ni clave completa en el registro.
-- [ ] 4.4 Implementar `app/services/cache.py` (`CacheBackend`, `InMemoryCache`, `RedisCache`, `ResponseCache`, `build_response_cache`) (D2–D5, D9). Verificar:
+- [x] 4.4 Implementar `app/services/cache.py` (`CacheBackend`, `InMemoryCache`, `RedisCache`, `ResponseCache`, `build_response_cache`) (D2–D5, D9). Verificar:
   - que pasan los tests de 4.1–4.3;
   - que `build_response_cache` devuelve `None` con `CACHE_ENABLED` falso, memoria sin `CACHE_URL` y Redis con ella, sin conectarse al construirla.
 
