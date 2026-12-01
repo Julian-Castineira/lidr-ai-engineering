@@ -187,3 +187,17 @@ def test_api_version_is_not_overridden_by_default(settings: Settings) -> None:
     run(client, settings, "Hola")
 
     assert "extra_headers" not in client.calls[0]
+
+
+def test_native_client_always_reports_anthropic(settings: Settings) -> None:
+    gemini_primary = settings.model_copy(update={"provider": "gemini"})
+
+    result = query_claude(
+        "Hola",
+        model="claude-haiku-5-5",
+        client=FakeClient(make_message()),  # type: ignore[arg-type]
+        settings=gemini_primary,
+    )
+
+    assert isinstance(result, QueryResult)
+    assert result.provider == "anthropic"

@@ -463,7 +463,7 @@ def _to_result(
     return QueryResult(
         content=text,
         model=response.model,
-        provider=settings.provider,
+        provider="anthropic",  # cliente nativo: solo habla con Anthropic
         id=response.id,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,

@@ -56,10 +56,14 @@ class ChatInputError(ValueError):
 
 
 def to_finish_reason(stop_reason: str | None) -> FinishReason:
-    """Motivo de finalización independiente del proveedor."""
-    if stop_reason in ("end_turn", "stop_sequence"):
+    """Motivo de finalización independiente del proveedor.
+
+    Acepta los `stop_reason` de Anthropic (cliente nativo) y los ya normalizados por la
+    pasarela (`stop`, `length`).
+    """
+    if stop_reason in ("end_turn", "stop_sequence", "stop"):
         return "stop"
-    if stop_reason == "max_tokens":
+    if stop_reason in ("max_tokens", "length"):
         return "length"
     return "other"
 

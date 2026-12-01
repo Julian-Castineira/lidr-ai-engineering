@@ -1,4 +1,4 @@
-"""Tabla de precios de Claude y cálculo determinista del coste de una llamada."""
+"""Tabla de precios de los modelos (Claude y Gemini) y cálculo determinista del coste."""
 
 import logging
 from datetime import date
@@ -9,7 +9,8 @@ from pydantic import BaseModel, TypeAdapter, field_validator
 logger = logging.getLogger(__name__)
 
 # Fecha en la que se comprobaron los precios en https://platform.claude.com/docs/en/about-claude/pricing
-PRICING_VERIFIED_ON = date(2026, 11, 25)
+# y https://aistudio.google.com/docs/pricing (Gemini, nivel de pago estándar).
+PRICING_VERIFIED_ON = date(2026, 12, 1)
 
 _PER_MILLION = Decimal(1_000_000)
 
@@ -78,6 +79,10 @@ PRICING: dict[str, ModelPricing] = {
     ),
     "claude-haiku-4-5-20251001": _HAIKU_4_5,
     "claude-haiku-4-5": _HAIKU_4_5,
+    # Respaldo de la pasarela. Sin tramos por longitud de prompt; la salida incluye los tokens
+    # de razonamiento. No usamos caché de contexto de Gemini (la pasarela informa 0 tokens de
+    # caché): sus precios de caché no aplican y se igualan al de entrada.
+    "gemini-3.5-flash-lite": _flat("0.30", "2.50", "0.30", "0.30"),
 }
 
 _PRICING_ADAPTER = TypeAdapter(dict[str, ModelPricing])

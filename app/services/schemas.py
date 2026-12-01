@@ -17,6 +17,7 @@ ErrorType = Literal[
     "connection",
     "refusal",
     "api",
+    "all_providers_failed",
 ]
 
 # Mensajes genéricos para el usuario (API y chat): el mensaje original del proveedor solo va
@@ -34,11 +35,12 @@ ERROR_MESSAGES: dict[ErrorType, str] = {
     "server": "El proveedor de IA no está disponible en este momento.",
     "connection": "No se ha podido conectar con el proveedor de IA.",
     "api": "Error inesperado del proveedor de IA.",
+    "all_providers_failed": "Ningún proveedor de IA está disponible. Inténtalo más tarde.",
 }
 
 
 class QueryResult(BaseModel):
-    """Respuesta correcta de Claude con sus métricas.
+    """Respuesta correcta del LLM con sus métricas.
 
     `model_dump()` incluye los campos del dict de la lección (content, model, id,
     input_tokens, output_tokens, stop_reason, cost_usd) más los de observabilidad.
@@ -60,6 +62,9 @@ class QueryResult(BaseModel):
     block_types: list[str] = Field(default_factory=list)
     # Texto de los bloques de razonamiento; vacío si el modelo no lo devuelve visible.
     thinking: list[str] = Field(default_factory=list)
+    # Pasarela multiproveedor: si respondió un respaldo y cuántas llamadas hicieron falta.
+    fallback_used: bool = False
+    attempts: int = Field(default=1, ge=1)
 
 
 class QueryError(BaseModel):

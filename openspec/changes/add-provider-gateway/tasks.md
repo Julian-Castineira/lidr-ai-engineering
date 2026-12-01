@@ -23,13 +23,13 @@
 
 ## 3. Contratos compartidos y precios
 
-- [ ] 3.1 Escribir tests y verificar rojo:
+- [x] 3.1 Escribir tests y verificar rojo:
   - `QueryResult` acepta `fallback_used` (por defecto `False`) y `attempts` (por defecto 1);
   - `all_providers_failed` está en `ErrorType` con un mensaje genérico en `ERROR_MESSAGES`;
   - `to_finish_reason` mapea `stop`→`stop` y `length`→`length`, además de los valores de Anthropic;
   - `calculate_cost("gemini-3.5-flash-lite", input_tokens=4000, output_tokens=2000)` da 0,0062.
-- [ ] 3.2 Implementar los cambios de `app/services/schemas.py`, `estimation_service.to_finish_reason` y `app/services/pricing.py` (D4, D5, D9), y actualizar `PRICING_VERIFIED_ON`. Verificar que pasan los tests de 3.1 y los existentes.
-- [ ] 3.3 Fijar `provider="anthropic"` en `llm_service._to_result` y comprobar con un test que con `LLM_PROVIDER` `gemini` el cliente nativo informa `anthropic`.
+- [x] 3.2 Implementar los cambios de `app/services/schemas.py`, `estimation_service.to_finish_reason` y `app/services/pricing.py` (D4, D5, D9), y actualizar `PRICING_VERIFIED_ON`. Verificar que pasan los tests de 3.1 y los existentes.
+- [x] 3.3 Fijar `provider="anthropic"` en `llm_service._to_result` y comprobar con un test que con `LLM_PROVIDER` `gemini` el cliente nativo informa `anthropic`.
 
 ## 4. Pasarela: consulta asíncrona y política de fallback
 
