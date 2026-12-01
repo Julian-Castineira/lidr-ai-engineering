@@ -75,11 +75,11 @@
 
 ## 8. Documentación
 
-- [ ] 8.1 Actualizar `README.md`:
+- [x] 8.1 Actualizar `README.md`:
   - sección «Caché de respuestas»: qué se cachea, clave, TTL, Redis con Docker Compose, fail-open, privacidad y cómo desactivarla;
   - `cache_hit` en la tabla del endpoint;
   - stack y estructura (`docker-compose.yml`).
-- [ ] 8.2 Actualizar `CLAUDE.md` (estructura y comando de Redis) y el `context` de `openspec/config.yaml` (redis-py, caché en la pasarela, Redis opcional). Verificar que pasa `openspec validate add-response-cache --strict`.
+- [x] 8.2 Actualizar `CLAUDE.md` (estructura y comando de Redis) y el `context` de `openspec/config.yaml` (redis-py, caché en la pasarela, Redis opcional). Verificar que pasa `openspec validate add-response-cache --strict`.
 
 ## 9. Verificación final
 

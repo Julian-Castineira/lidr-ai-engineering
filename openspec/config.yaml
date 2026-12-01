@@ -13,7 +13,8 @@ context: |
   versionados (nombre.vN.md) y app/services/ con la lógica, incluidas las llamadas al LLM
   (llm_gateway.py es el único módulo que importa LiteLLM: pasarela multiproveedor con
   reintentos y fallback propios, consulta asíncrona y en streaming, usada por el endpoint y
-  el chat; llm_service.py es el único que importa el SDK de Anthropic, cliente nativo para
+  el chat, con caché exact-match de respuestas en app/services/cache.py, en memoria o en
+  Redis; llm_service.py es el único que importa el SDK de Anthropic, cliente nativo para
   los experimentos). Servicio actual: POST /api/v1/estimate (estimador de proyectos a
   partir de la transcripción de una reunión) y una interfaz de chat en streamlit_app.py
   (raíz) que consume los servicios directamente, con historial multiturno acotado; ambos
@@ -25,7 +26,8 @@ context: |
   anthropic 2.x (usa httpx2, que también usa el TestClient de Starlette),
   pydantic-settings 2.x, streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
   litellm==1.111.1 (versión exacta; se importa con LITELLM_MODE=PRODUCTION y el mapa de
-  precios local); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
+  precios local), redis-py 8 (Redis 8.12 opcional vía docker-compose.yml, CACHE_URL; sin
+  él la caché es en memoria); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
   modo strict.
   Modelos de IA y proveedores: Anthropic y Google Gemini a través de la pasarela. Principal
   LLM_PROVIDER + LLM_MODEL (anthropic / claude-haiku-5-5) y respaldos en LLM_FALLBACK_MODELS

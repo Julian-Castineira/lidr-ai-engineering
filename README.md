@@ -41,10 +41,11 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 ├── ejercicios/            # Solo ejercicios independientes de la aplicación (sesion-NN/)
 ├── openspec/              # Specs de la aplicación y cambios por sesión
 ├── pyproject.toml         # Proyecto y dependencias (uv)
+├── docker-compose.yml     # Redis local para la caché de respuestas (opcional)
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -99,7 +100,7 @@ En Windows con Git Bash, si el texto lleva acentos y la respuesta es 400 («erro
 | Endpoint | Respuesta |
 |---|---|
 | `GET /health` | `{status, version, environment}` |
-| `POST /api/v1/estimate` | `{estimation, model, provider, fallback_used, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
+| `POST /api/v1/estimate` | `{estimation, model, provider, fallback_used, cache_hit, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
 
 Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones, configuración o `all_providers_failed`) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`.
 
@@ -126,6 +127,29 @@ El fallback no se delega en el `Router` de LiteLLM porque este cambia de proveed
 **Privacidad y coste:**
 - Con fallback, la transcripción se envía también al proveedor de respaldo (Google).
 - Gemini 3.5 Flash-Lite cuesta 0,30 / 2,50 USD por millón de tokens de entrada / salida (Haiku 5.5: 0,10 / 0,50), unos 0,006 USD por estimación.
+
+### Caché de respuestas
+
+Una petición idéntica a otra reciente se sirve desde una caché exact-match, sin llamar al LLM: la respuesta llega en milisegundos, con `cache_hit: true` y `cost_usd: 0`.
+
+**Clave:** un SHA-256 de la cadena de modelos, el system prompt, los mensajes (con los espacios normalizados), `max_tokens` y `effort`. Como el system prompt incluye la versión del prompt, las tarifas y los ejemplos, cambiar cualquiera invalida la caché sin hacer nada más.
+
+**Qué se guarda:** solo respuestas completas (`finish_reason: stop`) del proveedor principal. No se guardan respuestas truncadas, negativas, errores ni respuestas del respaldo, para no fijar una respuesta dada durante una caída.
+
+**Dónde se guarda:**
+- Por defecto, en la memoria del proceso: `CACHE_MAX_ENTRIES` entradas, con caducidad `CACHE_TTL_S` (24 h).
+- Para compartirla entre el servicio y el chat, y entre reinicios, en Redis:
+
+  ```bash
+  docker compose up -d redis                 # Redis 8.12 en 127.0.0.1:6379, sin persistencia en disco
+  # y en .env: CACHE_URL=redis://localhost:6379/0
+  uv run pytest -m live tests/live/test_cache_live.py   # comprueba la caché contra ese Redis
+  docker compose down
+  ```
+
+**Si la caché falla** (Redis caído, timeout o entrada ilegible), se registra el aviso `llm_cache_unavailable` y la consulta sigue contra el LLM: la caché nunca rompe el servicio.
+
+**Privacidad:** la caché conserva estimaciones derivadas de transcripciones durante el TTL. Redis es local y no escribe en disco, y los registros nunca incluyen el contenido ni la clave completa. `CACHE_ENABLED=false` la desactiva.
 
 ### Interfaz de chat (Streamlit)
 
