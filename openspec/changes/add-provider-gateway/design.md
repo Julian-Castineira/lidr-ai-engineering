@@ -175,4 +175,4 @@ Ver `proposal.md` (Why). Estado de partida y hechos verificados en el spike del 
 
 ## Open Questions
 
-- Si Gemini informa el uso de tokens en streaming igual que Anthropic. Está documentado de forma genérica para LiteLLM, pero no se ha verificado con Gemini porque aún no hay clave. Se comprobará en el test `live` sin cambiar el diseño: si faltara el uso de tokens, aplica el aviso de la decisión 6.
+- Resuelta en la implementación: Gemini informa el uso de tokens en streaming igual que Anthropic. Verificado con el test `live` `test_gemini_stream_reports_usage`.

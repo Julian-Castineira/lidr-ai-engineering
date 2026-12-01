@@ -30,7 +30,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── schemas/           # Contratos HTTP (petición y respuesta)
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Prompts versionados (nombre.vN.md)
-│   └── services/          # Lógica de negocio; llm_service.py es el acceso a Claude
+│   └── services/          # Lógica; llm_gateway.py (LiteLLM con fallback) y llm_service.py (SDK)
 ├── streamlit_app.py       # Interfaz de chat del estimador (Streamlit)
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
@@ -44,7 +44,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, SDK oficial `anthropic` 2.x (API `2026-10-21`), Pydantic Settings, pytest, ruff y mypy. Modelo por defecto: `claude-haiku-5-5`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -74,7 +74,7 @@ uv run mypy app experiments streamlit_app.py
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # smoke test, streaming y una estimación real
+uv run pytest -m live                         # Anthropic, Gemini, fallback real y una estimación
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -84,7 +84,7 @@ uv run python -m experiments.01_basic         # ver experiments/ para el resto (
 uv run uvicorn app.main:app --reload          # http://127.0.0.1:8000, documentación en /docs
 ```
 
-Sin `ANTHROPIC_API_KEY` el servicio no arranca. Cada estimación hace una llamada al modelo (menos de 0,003 USD):
+Sin la clave del proveedor principal (`ANTHROPIC_API_KEY` por defecto) el servicio no arranca. Cada estimación hace una llamada al modelo (menos de 0,003 USD con Haiku):
 
 ```bash
 curl -s http://127.0.0.1:8000/health
@@ -99,9 +99,33 @@ En Windows con Git Bash, si el texto lleva acentos y la respuesta es 400 («erro
 | Endpoint | Respuesta |
 |---|---|
 | `GET /health` | `{status, version, environment}` |
-| `POST /api/v1/estimate` | `{estimation, model, provider, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
+| `POST /api/v1/estimate` | `{estimation, model, provider, fallback_used, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
 
-Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones o configuración) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`.
+Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones, configuración o `all_providers_failed`) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`.
+
+### Proveedores y fallback
+
+El endpoint y el chat llaman al LLM a través de una pasarela (`app/services/llm_gateway.py`) que usa [LiteLLM](https://docs.litellm.ai/) como interfaz común para Anthropic y Google Gemini.
+
+La cadena de modelos se configura en `.env`:
+- **Principal:** `LLM_PROVIDER` + `LLM_MODEL`, por defecto `anthropic` / `claude-haiku-5-5`.
+- **Respaldos:** `LLM_FALLBACK_MODELS`, por defecto `gemini/gemini-3.5-flash-lite`. El valor `none` los desactiva.
+- **Claves:** cada proveedor necesita la suya (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`). Un respaldo sin clave se omite con un aviso al arrancar.
+
+| Error del proveedor | Qué hace la pasarela |
+|---|---|
+| Autenticación, permiso, petición inválida o negativa del modelo | Lo devuelve: no se esquiva con otro proveedor |
+| Límite de peticiones (429), timeout o conexión | Reintenta el mismo modelo (`LLM_MAX_RETRIES`, con espera exponencial) y después pasa al siguiente |
+| Caída del proveedor (5xx) o modelo no disponible | Pasa al siguiente modelo de inmediato |
+| Fallan todos | `all_providers_failed` (HTTP 503) |
+
+La respuesta indica qué proveedor respondió (`provider`) y si hubo fallback (`fallback_used`). En streaming, el fallback solo se aplica antes del primer fragmento.
+
+El fallback no se delega en el `Router` de LiteLLM porque este cambia de proveedor también ante un error de autenticación, lo que ocultaría una clave mal configurada.
+
+**Privacidad y coste:**
+- Con fallback, la transcripción se envía también al proveedor de respaldo (Google).
+- Gemini 3.5 Flash-Lite cuesta 0,30 / 2,50 USD por millón de tokens de entrada / salida (Haiku 5.5: 0,10 / 0,50), unos 0,006 USD por estimación.
 
 ### Interfaz de chat (Streamlit)
 
@@ -109,7 +133,7 @@ Errores: 422 (petición inválida o negativa del modelo), 502 (fallo del proveed
 uv run streamlit run streamlit_app.py         # abre http://localhost:8501
 ```
 
-Pega la transcripción de una reunión y la estimación aparece en streaming; después puedes hacer repreguntas («¿y sin el blog?»), que se envían con el historial completo. La barra lateral muestra el system prompt, las estimaciones de ejemplo del contexto y las métricas de la última llamada (modelo, tokens, latencia, coste y motivo de finalización). La interfaz usa los mismos servicios y el mismo system prompt que el endpoint, sin necesidad de levantar FastAPI, y lee la API key de `.env`.
+Pega la transcripción de una reunión y la estimación aparece en streaming; después puedes hacer repreguntas («¿y sin el blog?»), que se envían con el historial completo. La barra lateral muestra el system prompt, las estimaciones de ejemplo del contexto y las métricas de la última llamada (proveedor, modelo, uso de respaldo, tokens, latencia, coste y motivo de finalización). La interfaz usa la misma pasarela y el mismo system prompt que el endpoint, sin necesidad de levantar FastAPI, y lee las API keys de `.env`.
 
 Cada repregunta reenvía el system prompt y el historial, así que el coste crece por turno. `CHAT_MAX_TURNS` (6 por defecto) y `CHAT_MAX_FOLLOWUP_CHARS` (2.000) lo acotan: una conversación completa cuesta menos de 0,02 USD.
 

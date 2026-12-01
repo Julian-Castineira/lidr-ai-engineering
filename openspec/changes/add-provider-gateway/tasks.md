@@ -107,11 +107,11 @@
 
 ## 9. Documentación
 
-- [ ] 9.1 Actualizar `README.md`:
+- [x] 9.1 Actualizar `README.md`:
   - stack con LiteLLM;
   - sección de proveedores y fallback (cadena, tabla de errores, privacidad);
   - `fallback_used` y `all_providers_failed` en la tabla del endpoint.
-- [ ] 9.2 Actualizar `CLAUDE.md` (`llm_gateway.py` es el único módulo que importa LiteLLM y `llm_service.py` el único que importa el SDK de Anthropic) y el `context` de `openspec/config.yaml`:
+- [x] 9.2 Actualizar `CLAUDE.md` (`llm_gateway.py` es el único módulo que importa LiteLLM y `llm_service.py` el único que importa el SDK de Anthropic) y el `context` de `openspec/config.yaml`:
   - proveedores `anthropic` y `gemini`;
   - LiteLLM 1.111.1 y versión de API `2023-06-01` vía LiteLLM;
   - la pasarela como vía de la aplicación.
