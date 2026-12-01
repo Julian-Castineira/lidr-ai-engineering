@@ -62,12 +62,17 @@ La interfaz SHALL permitir vaciar la conversación para empezar una estimación 
 - **THEN** el historial queda vacío y las métricas de la última llamada desaparecen
 
 ### Requirement: Panel de contexto y métricas
-La interfaz SHALL mostrar un panel lateral con el system prompt activo (solo lectura), las estimaciones de ejemplo que forman el contexto precargado y, tras la última llamada correcta, su modelo exacto, tokens de entrada y de salida, latencia, coste en USD y motivo de finalización.
+La interfaz SHALL mostrar un panel lateral con el system prompt activo (solo lectura) y las estimaciones de ejemplo que forman el contexto precargado. Tras la última llamada correcta, muestra además su proveedor, su modelo exacto, si se usó un proveedor de respaldo, los tokens de entrada y de salida, la latencia, el coste en USD y el motivo de finalización.
 
 #### Scenario: Métricas actualizadas
 - **GIVEN** una llamada correcta con 4.000 tokens de entrada, 1.500 de salida y un coste calculado
 - **WHEN** termina el pintado de la respuesta
-- **THEN** el panel muestra el modelo, 4.000 tokens de entrada, 1.500 de salida, la latencia, el coste y el motivo de finalización de esa misma llamada, no de la anterior
+- **THEN** el panel muestra el proveedor, el modelo, 4.000 tokens de entrada, 1.500 de salida, la latencia, el coste y el motivo de finalización de esa misma llamada, no de la anterior
+
+#### Scenario: Respuesta servida por el respaldo
+- **GIVEN** una llamada que el proveedor principal no pudo atender y que respondió el respaldo de Gemini
+- **WHEN** termina el pintado de la respuesta
+- **THEN** el panel muestra `gemini` como proveedor, el modelo de Gemini y una indicación de que se usó el respaldo
 
 #### Scenario: Sin llamadas todavía
 - **GIVEN** la interfaz recién abierta
@@ -80,12 +85,12 @@ La interfaz SHALL mostrar un panel lateral con el system prompt activo (solo lec
 - **THEN** el motivo de finalización mostrado es `length` y se muestra un aviso de respuesta incompleta
 
 ### Requirement: API key fuera del código
-La interfaz SHALL obtener la API key de la configuración existente del proyecto (variables de entorno o `.env`) y MUST NOT incluirla en el código, en la interfaz ni en los mensajes mostrados. Si falta, SHALL mostrar un aviso de configuración y no SHALL consultar al modelo.
+La interfaz SHALL obtener las API keys de la configuración existente del proyecto (variables de entorno o `.env`) y MUST NOT incluirlas en el código, en la interfaz ni en los mensajes mostrados. Si falta la clave del proveedor principal, SHALL mostrar un aviso de configuración que nombre la variable y no SHALL consultar a ningún modelo.
 
 #### Scenario: API key ausente
-- **GIVEN** un entorno sin `ANTHROPIC_API_KEY`
+- **GIVEN** `LLM_PROVIDER` `anthropic` y un entorno sin `ANTHROPIC_API_KEY`
 - **WHEN** se abre la interfaz
-- **THEN** se muestra un aviso que indica que falta la variable `ANTHROPIC_API_KEY` y el envío de mensajes no consulta al modelo
+- **THEN** se muestra un aviso que indica que falta la variable `ANTHROPIC_API_KEY` y el envío de mensajes no consulta a ningún modelo
 
 ### Requirement: Privacidad y presentación segura
 La interfaz MUST NOT registrar en logs el texto de las transcripciones, de las repreguntas ni de las respuestas, y MUST NOT interpretar como HTML el contenido de los mensajes, que se muestra como Markdown sin HTML.

@@ -202,7 +202,7 @@ El sistema SHALL ofrecer una variante asíncrona de la consulta a la Messages AP
 - **THEN** ambas terminan en menos de 400 ms en total
 
 ### Requirement: Selección de proveedor por configuración
-El sistema SHALL leer el proveedor de LLM de `LLM_PROVIDER`, con `anthropic` como valor por defecto y único admitido, e incluirlo en la información que acompaña a cada resultado.
+El sistema SHALL leer el proveedor principal de LLM de `LLM_PROVIDER`, con `anthropic` como valor por defecto y `anthropic` o `gemini` como únicos valores admitidos. El cliente nativo de la Messages API SHALL informar siempre `anthropic` como proveedor en sus resultados, porque solo habla con Anthropic. La selección y el encadenamiento de proveedores para la aplicación corresponden a la pasarela multiproveedor.
 
 #### Scenario: Proveedor por defecto
 - **GIVEN** un entorno sin `LLM_PROVIDER`
@@ -213,6 +213,11 @@ El sistema SHALL leer el proveedor de LLM de `LLM_PROVIDER`, con `anthropic` com
 - **GIVEN** un entorno con `LLM_PROVIDER` `openai`
 - **WHEN** se carga la configuración
 - **THEN** la carga falla con un error de validación que nombra `LLM_PROVIDER`
+
+#### Scenario: Cliente nativo con otro proveedor principal
+- **GIVEN** `LLM_PROVIDER` `gemini`
+- **WHEN** se consulta con el cliente nativo de la Messages API indicando el modelo `claude-haiku-5-5`
+- **THEN** el resultado informa `provider` `anthropic`
 
 ### Requirement: Consulta en streaming
 El sistema SHALL ofrecer una consulta a la Messages API que entregue el texto de la respuesta en fragmentos a medida que se genera y que, al agotarse, exponga el mismo contrato de resultado o de error tipado que la consulta síncrona. Acepta los mismos parámetros que la síncrona, incluido un historial multiturno.
