@@ -142,10 +142,12 @@ Una petición idéntica a otra reciente se sirve desde una caché exact-match, s
 
   ```bash
   docker compose up -d redis                 # Redis 8.12 en 127.0.0.1:6379, sin persistencia en disco
-  # y en .env: CACHE_URL=redis://localhost:6379/0
+  # y en .env: CACHE_URL=redis://127.0.0.1:6379/0
   uv run pytest -m live tests/live/test_cache_live.py   # comprueba la caché contra ese Redis
   docker compose down
   ```
+
+Usa `127.0.0.1` y no `localhost` en `CACHE_URL`: en Windows `localhost` prueba primero IPv6 (`::1`), donde Redis no escucha, y cada conexión nueva pierde ese intento (unos 0,5 s con el timeout de la caché).
 
 **Si la caché falla** (Redis caído, timeout o entrada ilegible), se registra el aviso `llm_cache_unavailable` y la consulta sigue contra el LLM: la caché nunca rompe el servicio.
 

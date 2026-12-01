@@ -92,6 +92,7 @@ Ver `proposal.md` (Why). Estado de partida:
 
 - **Fail-open:** `lookup` y `store` capturan cualquier excepción del backend o de la deserialización, registran `llm_cache_unavailable op=<get|set> error=<tipo>` como aviso y continúan como un fallo de caché. Se captura `Exception` de forma deliberada: la caché es opcional y ningún fallo suyo debe llegar al usuario.
 - **Timeouts:** de 0,5 s en Redis, para que una caché caída no añada más de un segundo por consulta.
+- **`127.0.0.1` en `CACHE_URL`:** verificado en la prueba manual. En Windows, `localhost` resuelve primero a IPv6 (`::1`), donde el Redis de `docker-compose.yml` no escucha. La primera conexión tardaba 540 ms con `localhost` y 4 ms con `127.0.0.1`. La documentación y los ejemplos usan `127.0.0.1`.
 - **Acceso asíncrono:** en `acomplete`, `lookup` y `store` se ejecutan con `anyio.to_thread.run_sync`, para no bloquear el event loop con una llamada de red a Redis. En `stream` se llaman directamente, porque ya es síncrono.
 - **Alternativa descartada:** desactivar la caché tras el primer fallo (circuit breaker). Añade estado y complejidad; con un timeout corto, reintentar en cada consulta es aceptable.
 
@@ -134,7 +135,7 @@ Las cuatro van sin prefijo y documentadas en `.env.example`.
   - `ResponseCache`: clave, reglas, deserialización inválida y fail-open;
   - integración en `LLMGateway` con `FakeLiteLLM`, para `acomplete` y `stream`;
   - endpoint y chat: segundo envío con `cache_hit` y sin llamada.
-- **Prueba `live` opt-in** (`tests/live/test_cache_live.py`): contra un Redis real en `CACHE_URL` o `redis://localhost:6379/15`; se omite si no responde. Guarda, lee, comprueba el TTL con `ttl()` y limpia sus claves.
+- **Prueba `live` opt-in** (`tests/live/test_cache_live.py`): contra un Redis real en `CACHE_URL` o `redis://127.0.0.1:6379/15`; se omite si no responde. Guarda, lee, comprueba el TTL con `ttl()` y limpia sus claves.
 
 ## Risks / Trade-offs
 
@@ -148,5 +149,5 @@ Las cuatro van sin prefijo y documentadas en `.env.example`.
 
 1. `uv sync` instala redis-py.
 2. Sin configurar nada, la caché funciona en memoria.
-3. Para Redis: `docker compose up -d redis` y `CACHE_URL=redis://localhost:6379/0` en `.env`.
+3. Para Redis: `docker compose up -d redis` y `CACHE_URL=redis://127.0.0.1:6379/0` en `.env`.
 4. Rollback: `CACHE_ENABLED=false`, o revertir los commits.

@@ -83,8 +83,8 @@
 
 ## 9. Verificación final
 
-- [ ] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones.
-- [ ] 9.2 Probar a mano con la API real:
+- [x] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones.
+- [x] 9.2 Probar a mano con la API real:
   - con el backend en memoria y con Redis, dos `POST /api/v1/estimate` idénticos: el segundo con `cache_hit` y latencia de milisegundos;
   - con Redis y `CACHE_URL`, el acierto persiste tras reiniciar `uvicorn`;
   - con Redis parado, el servicio sigue respondiendo y avisa de `llm_cache_unavailable`.

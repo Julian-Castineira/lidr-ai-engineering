@@ -86,7 +86,7 @@ El sistema SHALL usar un backend en memoria del proceso, con un máximo de `CACH
 - **THEN** se descarta la entrada usada hace más tiempo y se conservan las otras dos
 
 #### Scenario: Redis configurado
-- **GIVEN** `CACHE_URL` `redis://localhost:6379/0`
+- **GIVEN** `CACHE_URL` `redis://127.0.0.1:6379/0`
 - **WHEN** se construye la caché
 - **THEN** guarda y lee las entradas en Redis, con el TTL configurado como caducidad de cada clave
 

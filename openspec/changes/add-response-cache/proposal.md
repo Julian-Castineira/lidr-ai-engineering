@@ -42,7 +42,7 @@ Objetivo: que una petición idéntica dentro del TTL no llegue al proveedor, sin
 - **Configuración:**
   - `CACHE_ENABLED`, por defecto `true`;
   - `CACHE_TTL_S`, por defecto 86400 (24 h);
-  - `CACHE_URL`, opcional, por ejemplo `redis://localhost:6379/0`;
+  - `CACHE_URL`, opcional, por ejemplo `redis://127.0.0.1:6379/0`;
   - `CACHE_MAX_ENTRIES`, por defecto 256 (backend en memoria).
 
   Todas documentadas en `.env.example`.
