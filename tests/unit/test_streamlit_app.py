@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 import streamlit as st
+import structlog
 from streamlit.testing.v1 import AppTest
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.llm_gateway import LLMGateway
@@ -280,3 +282,24 @@ def test_fresh_answer_does_not_claim_cache(use_app: UseApp) -> None:
     send(app, TRANSCRIPTION)
 
     assert "caché" not in sidebar_text(app)
+
+
+def test_each_turn_has_its_own_request_id(use_app: UseApp) -> None:
+    app, _ = use_app({PRIMARY: [streamed(ESTIMATION), streamed(REVISED)]})
+
+    with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as first:
+        send(app, TRANSCRIPTION)
+    with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as second:
+        send(app, "¿Y sin el blog?")
+
+    def turn_ids(events: list[dict[str, object]]) -> set[object]:
+        relevant = [
+            e for e in events if e["event"] in {"llm_call_completed", "estimation_chat_completed"}
+        ]
+        assert len(relevant) == 2
+        return {event.get("request_id") for event in relevant}
+
+    first_ids, second_ids = turn_ids(first), turn_ids(second)
+    assert len(first_ids) == 1 and None not in first_ids
+    assert len(second_ids) == 1 and None not in second_ids
+    assert first_ids != second_ids

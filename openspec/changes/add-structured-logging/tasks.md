@@ -43,7 +43,7 @@
 
 ## 5. Chat
 
-- [ ] 5.1 Escribir el test con `AppTest`: los eventos de una llamada del chat y `estimation_chat_completed` comparten un `request_id`, y otro turno lleva uno distinto. Verificar rojo y luego implementar `configure_logging` con `st.cache_resource` y `bound_contextvars` por turno en `streamlit_app.py` (D6). Verificar que pasan este test y los existentes del chat.
+- [x] 5.1 Escribir el test con `AppTest`: los eventos de una llamada del chat y `estimation_chat_completed` comparten un `request_id`, y otro turno lleva uno distinto. Verificar rojo y luego implementar `configure_logging` con `st.cache_resource` y `bound_contextvars` por turno en `streamlit_app.py` (D6). Verificar que pasan este test y los existentes del chat.
 
 ## 6. Documentación
 

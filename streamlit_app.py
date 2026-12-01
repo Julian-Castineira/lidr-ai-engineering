@@ -3,13 +3,16 @@
 Reutiliza los servicios de la aplicación (mismo system prompt y misma pasarela multiproveedor,
 con fallback, que `POST /api/v1/estimate`); no llama al endpoint HTTP. Las API keys se leen de
 `.env` con la configuración del proyecto. Streamlit vuelve a ejecutar este script en cada
-interacción: lo que debe persistir vive en `st.session_state`.
+interacción: lo que debe persistir vive en `st.session_state`. Cada mensaje enviado lleva su
+propio `request_id`, que comparten todos sus eventos de registro.
 """
 
 import streamlit as st
+import structlog
 
 from app import config
 from app.context.examples import load_examples, render_example
+from app.logging_config import configure_logging, new_request_id
 from app.services.estimation_service import (
     PROMPT_VERSION,
     ChatInputError,
@@ -25,6 +28,13 @@ st.set_page_config(page_title="Estimador CAG", page_icon="📋")
 
 
 @st.cache_resource
+def setup_logging() -> bool:
+    """Registro estructurado una vez por proceso (mismo formato que el servicio HTTP)."""
+    configure_logging(config.get_settings())
+    return True
+
+
+@st.cache_resource
 def get_gateway() -> LLMGateway:
     """Una única pasarela por proceso: la cadena de modelos de la configuración."""
     return LLMGateway.from_settings(config.get_settings())
@@ -35,6 +45,7 @@ def thousands(value: int) -> str:
 
 
 settings = config.get_settings()
+setup_logging()
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "last_result" not in st.session_state:
@@ -71,7 +82,11 @@ if prompt := st.chat_input(placeholder, key="chat_input"):
         with st.chat_message("user"):
             st.markdown(prompt)
         if not api_key_missing:
-            with st.chat_message("assistant"):
+            # Un request_id por turno: lo comparten la pasarela, la caché y el registro del turno.
+            with (
+                structlog.contextvars.bound_contextvars(request_id=new_request_id()),
+                st.chat_message("assistant"),
+            ):
                 text_stream = get_gateway().stream(request.messages, system=request.system)
                 st.write_stream(text_stream)
                 # write_stream consume el stream entero; sin resultado sería un fallo interno.
