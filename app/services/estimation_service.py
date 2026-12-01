@@ -1,15 +1,17 @@
 """Estimación de proyectos con arquitectura CAG: contexto precargado + una llamada al LLM."""
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from string import Template
-from typing import Literal
+from typing import Literal, TypedDict
 
 from app.config import Settings, get_settings
 from app.context.examples import ESTIMATION_EXAMPLES, format_eur, load_examples, render_example
-from app.services.llm_service import AsyncLLMClient, aquery_claude
+from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS
+from app.services.llm_service import AsyncLLMClient, LLMMessage, aquery_claude
 from app.services.schemas import QueryError, QueryResult
 
 logger = logging.getLogger(__name__)
@@ -33,6 +35,24 @@ class EstimationOutcome:
     result: QueryResult
     finish_reason: FinishReason
     prompt_version: str
+
+
+class ChatMessage(TypedDict):
+    """Mensaje del chat tal como lo ve el usuario (la transcripción, sin delimitar)."""
+
+    role: Literal["user", "assistant"]
+    content: str
+
+
+@dataclass(frozen=True)
+class ChatRequest:
+    system: str
+    messages: list[LLMMessage]
+    prompt_version: str
+
+
+class ChatInputError(ValueError):
+    """Entrada del chat no válida; el mensaje se puede mostrar tal cual al usuario."""
 
 
 def to_finish_reason(stop_reason: str | None) -> FinishReason:
@@ -103,13 +123,16 @@ def _examples_section(num_examples: int, settings: Settings) -> str:
     return "\n## Ejemplos\n\n" + "\n\n---\n\n".join(blocks) + "\n"
 
 
-def _user_message(transcription: str) -> str:
+def _neutralize_closing_tag(text: str) -> str:
     # La etiqueta de cierre dentro del texto no debe poder cerrar el bloque antes de tiempo.
-    closing = f"</{TRANSCRIPTION_TAG}>"
-    safe = transcription.replace(closing, f"</ {TRANSCRIPTION_TAG}>")
+    return text.replace(f"</{TRANSCRIPTION_TAG}>", f"</ {TRANSCRIPTION_TAG}>")
+
+
+def _user_message(transcription: str) -> str:
     return (
         "Estima el proyecto descrito en esta transcripción de reunión:\n\n"
-        f"<{TRANSCRIPTION_TAG}>\n{safe}\n{closing}"
+        f"<{TRANSCRIPTION_TAG}>\n{_neutralize_closing_tag(transcription)}\n"
+        f"</{TRANSCRIPTION_TAG}>"
     )
 
 
@@ -143,4 +166,70 @@ def build_estimation_prompt(
         system=system,
         user_message=_user_message(transcription),
         prompt_version=PROMPT_VERSION,
+    )
+
+
+def _thousands(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
+
+def _validate_history(history: Sequence[ChatMessage], settings: Settings) -> None:
+    if not history:
+        raise ChatInputError("La conversación está vacía.")
+    for index, message in enumerate(history):
+        expected = "user" if index % 2 == 0 else "assistant"
+        if message["role"] != expected:
+            raise ChatInputError("La conversación debe alternar usuario y asistente.")
+    if history[-1]["role"] != "user":
+        raise ChatInputError("El último mensaje de la conversación debe ser del usuario.")
+
+    user_turns = (len(history) + 1) // 2
+    if user_turns > settings.chat_max_turns:
+        raise ChatInputError(
+            f"Se ha alcanzado el máximo de {settings.chat_max_turns} mensajes por conversación. "
+            "Empieza una nueva estimación."
+        )
+
+
+def build_chat_request(
+    history: Sequence[ChatMessage], *, settings: Settings | None = None
+) -> ChatRequest:
+    """Mensajes del chat: la transcripción delimitada como primer turno y después las repreguntas.
+
+    `history` es la conversación tal como la ve el usuario, terminada en su nuevo mensaje.
+    El system prompt es el mismo que el del endpoint. Lanza `ChatInputError` si la
+    entrada incumple algún límite, sin llamar al LLM.
+    """
+    settings = settings or get_settings()
+    _validate_history(history, settings)
+
+    transcription = history[0]["content"].strip()
+    max_chars = settings.estimation_max_transcription_chars
+    if len(transcription) < MIN_TRANSCRIPTION_CHARS:
+        raise ChatInputError(
+            f"La transcripción debe tener al menos {MIN_TRANSCRIPTION_CHARS} caracteres."
+        )
+    if len(transcription) > max_chars:
+        raise ChatInputError(
+            f"La transcripción no puede superar los {_thousands(max_chars)} caracteres."
+        )
+
+    prompt = build_estimation_prompt(transcription, settings=settings)
+    messages: list[LLMMessage] = [{"role": "user", "content": prompt.user_message}]
+    for message in history[1:]:
+        content = message["content"].strip()
+        if message["role"] == "user":
+            if not content:
+                raise ChatInputError("La repregunta está vacía.")
+            if len(content) > settings.chat_max_followup_chars:
+                raise ChatInputError(
+                    "La repregunta no puede superar los "
+                    f"{_thousands(settings.chat_max_followup_chars)} caracteres."
+                )
+            messages.append({"role": "user", "content": _neutralize_closing_tag(content)})
+        else:
+            messages.append({"role": "assistant", "content": content})
+
+    return ChatRequest(
+        system=prompt.system, messages=messages, prompt_version=prompt.prompt_version
     )

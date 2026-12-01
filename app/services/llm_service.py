@@ -18,8 +18,10 @@ from app.services.schemas import ErrorType, QueryError, QueryResult
 
 logger = logging.getLogger(__name__)
 
-# Tipo del cliente asíncrono para el resto de capas, que no importan el SDK.
+# Tipos del SDK para el resto de capas, que no lo importan.
 AsyncLLMClient = anthropic.AsyncAnthropic
+LLMClient = anthropic.Anthropic
+LLMMessage = MessageParam
 
 
 def _api_key(settings: Settings) -> str | None:

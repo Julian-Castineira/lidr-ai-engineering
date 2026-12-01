@@ -43,7 +43,7 @@
   - se mantienen el orden rol → tarifas → ejemplos → formato y el resto de tests de `build_estimation_prompt`;
   - `estimation_system.v1.md` se puede cargar y no contiene «Repreguntas».
 - [x] 5.2 Crear `app/prompts/estimation_system.v2.md` (v1 + sección «Repreguntas») y cambiar `PROMPT_VERSION` a `v2`. Verificar que pasan los tests de 5.1 y los existentes de contexto y endpoint.
-- [ ] 5.3 Escribir tests de `build_chat_request` y verificar rojo:
+- [x] 5.3 Escribir tests de `build_chat_request` y verificar rojo:
   - solo la transcripción: un mensaje idéntico al `user_message` del endpoint y el mismo `system`;
   - con repregunta: orden usuario/asistente/usuario;
   - `</transcripcion>` neutralizado en las repreguntas;
@@ -52,7 +52,7 @@
   - 7.º turno de usuario con `CHAT_MAX_TURNS` 6.
 
   Todos los rechazos son `ChatInputError` con un mensaje que indica el límite.
-- [ ] 5.4 Implementar `ChatRequest`, `ChatInputError` y `build_chat_request` en `app/services/estimation_service.py` (D3) y verificar que pasan los tests de 5.3.
+- [x] 5.4 Implementar `ChatRequest`, `ChatInputError` y `build_chat_request` en `app/services/estimation_service.py` (D3) y verificar que pasan los tests de 5.3.
 - [ ] 5.5 Escribir el test e implementar `log_chat_turn` (D6). Verificar con `caplog`:
   - `estimation_chat_completed` con modelo, tokens, latencia, coste, `finish_reason`, `prompt_version` y turno;
   - `estimation_chat_failed` con la categoría;
