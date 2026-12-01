@@ -3,7 +3,7 @@
 ## 1. Dependencia y configuración
 
 - [x] 1.1 Añadir `uv add "structlog>=26.1.0"` y comprobar que `uv.lock` se actualiza, que `uv run python -c "import structlog"` funciona y que `uv run pytest` sigue en verde (350 tests).
-- [ ] 1.2 Escribir los tests de `LOG_FORMAT` (por defecto `auto`, lectura sin prefijo, valor inválido rechazado nombrando la variable) y verificar rojo. Después, ampliar `app/config.py` y `.env.example` (D8) y verificar que pasan junto con `test_env_example_matches_settings`.
+- [x] 1.2 Escribir los tests de `LOG_FORMAT` (por defecto `auto`, lectura sin prefijo, valor inválido rechazado nombrando la variable) y verificar rojo. Después, ampliar `app/config.py` y `.env.example` (D8) y verificar que pasan junto con `test_env_example_matches_settings`.
 
 ## 2. Configuración del registro
 

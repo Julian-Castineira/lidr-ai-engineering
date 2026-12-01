@@ -14,6 +14,7 @@ PROVIDERS: tuple[Provider, ...] = ("anthropic", "gemini")
 NO_FALLBACK = "none"
 AppEnv = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+LogFormat = Literal["auto", "console", "json"]
 HourlyRate = Annotated[Decimal, Field(gt=0)]
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
@@ -62,6 +63,8 @@ class Settings(BaseSettings):
     # Variables de la aplicación: se leen sin el prefijo LLM_.
     app_env: AppEnv = Field(default="development", validation_alias="APP_ENV")
     log_level: LogLevel = Field(default="INFO", validation_alias="LOG_LEVEL")
+    # auto: consola legible en development y JSON (una línea por evento) en test y production.
+    log_format: LogFormat = Field(default="auto", validation_alias="LOG_FORMAT")
     # Tarifas en EUR/h por rol para el contexto del estimador (JSON en el entorno).
     estimation_hourly_rates: dict[str, HourlyRate] = Field(
         default_factory=lambda: dict(DEFAULT_HOURLY_RATES),

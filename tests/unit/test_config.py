@@ -42,6 +42,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "CACHE_TTL_S",
         "CACHE_URL",
         "CACHE_MAX_ENTRIES",
+        "LOG_FORMAT",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -184,6 +185,7 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("CACHE_TTL_S", "0"),
         ("CACHE_MAX_ENTRIES", "0"),
         ("CACHE_ENABLED", "quizas"),
+        ("LOG_FORMAT", "xml"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -289,3 +291,10 @@ def test_cache_url_with_password_is_masked(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert "contrasena-de-prueba" not in repr(settings)
     assert "contrasena-de-prueba" not in settings.model_dump_json()
+
+
+def test_log_format_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make_settings().log_format == "auto"
+
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    assert make_settings().log_format == "json"
