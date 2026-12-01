@@ -19,6 +19,23 @@ ErrorType = Literal[
     "api",
 ]
 
+# Mensajes genéricos para el usuario (API y chat): el mensaje original del proveedor solo va
+# al registro.
+ERROR_MESSAGES: dict[ErrorType, str] = {
+    "validation": "La petición no es válida.",
+    "refusal": "El modelo ha declinado generar la estimación para esta transcripción.",
+    "rate_limit": "El proveedor de IA está limitando las peticiones. Inténtalo más tarde.",
+    "configuration": "El servicio no está configurado correctamente.",
+    "timeout": "El proveedor de IA no ha respondido a tiempo.",
+    "authentication": "El servicio no ha podido autenticarse con el proveedor de IA.",
+    "permission": "El servicio no tiene permiso para usar el proveedor de IA.",
+    "not_found": "El modelo configurado no está disponible en el proveedor de IA.",
+    "bad_request": "El proveedor de IA ha rechazado la petición.",
+    "server": "El proveedor de IA no está disponible en este momento.",
+    "connection": "No se ha podido conectar con el proveedor de IA.",
+    "api": "Error inesperado del proveedor de IA.",
+}
+
 
 class QueryResult(BaseModel):
     """Respuesta correcta de Claude con sus métricas.

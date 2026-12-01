@@ -18,7 +18,7 @@
 
 ## 3. Mensajes de error compartidos
 
-- [ ] 3.1 Mover `ERROR_MESSAGES` de `app/routers/estimations.py` a `app/services/schemas.py` (D4), con el router importándolo. Verificar que los tests del endpoint pasan sin cambios y que hay un mensaje por cada `ErrorType`.
+- [x] 3.1 Mover `ERROR_MESSAGES` de `app/routers/estimations.py` a `app/services/schemas.py` (D4), con el router importándolo. Verificar que los tests del endpoint pasan sin cambios y que hay un mensaje por cada `ErrorType`.
 
 ## 4. Servicio de LLM: consulta en streaming
 

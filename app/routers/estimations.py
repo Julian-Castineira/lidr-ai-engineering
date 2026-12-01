@@ -15,7 +15,7 @@ from app.schemas.estimation import (
 )
 from app.services.estimation_service import estimate
 from app.services.llm_service import AsyncLLMClient
-from app.services.schemas import ErrorType, QueryError
+from app.services.schemas import ERROR_MESSAGES, ErrorType, QueryError
 
 router = APIRouter(tags=["estimaciones"])
 
@@ -35,21 +35,6 @@ HTTP_STATUS_BY_ERROR: dict[ErrorType, int] = {
     "api": 502,
 }
 
-# Mensajes genéricos: el mensaje original del proveedor solo va al registro.
-ERROR_MESSAGES: dict[ErrorType, str] = {
-    "validation": "La petición no es válida.",
-    "refusal": "El modelo ha declinado generar la estimación para esta transcripción.",
-    "rate_limit": "El proveedor de IA está limitando las peticiones. Inténtalo más tarde.",
-    "configuration": "El servicio no está configurado correctamente.",
-    "timeout": "El proveedor de IA no ha respondido a tiempo.",
-    "authentication": "El servicio no ha podido autenticarse con el proveedor de IA.",
-    "permission": "El servicio no tiene permiso para usar el proveedor de IA.",
-    "not_found": "El modelo configurado no está disponible en el proveedor de IA.",
-    "bad_request": "El proveedor de IA ha rechazado la petición.",
-    "server": "El proveedor de IA no está disponible en este momento.",
-    "connection": "No se ha podido conectar con el proveedor de IA.",
-    "api": "Error inesperado del proveedor de IA.",
-}
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     status: {"model": ErrorResponse, "description": description}
