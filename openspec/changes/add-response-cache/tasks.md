@@ -68,7 +68,7 @@
 
 ## 7. Prueba con Redis real
 
-- [ ] 7.1 Añadir `tests/live/test_cache_live.py` (D10), con skip si Redis no responde. Ejecutarlo con `docker compose up -d redis` y `uv run pytest -m live tests/live/test_cache_live.py`, comprobando:
+- [x] 7.1 Añadir `tests/live/test_cache_live.py` (D10), con skip si Redis no responde. Ejecutarlo con `docker compose up -d redis` y `uv run pytest -m live tests/live/test_cache_live.py`, comprobando:
   - guardado y lectura;
   - TTL aplicado en Redis;
   - limpieza de sus claves.
