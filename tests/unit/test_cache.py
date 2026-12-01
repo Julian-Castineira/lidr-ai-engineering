@@ -1,10 +1,10 @@
 """Caché de respuestas: backends, clave, reglas de guardado y fail-open."""
 
-import logging
 import threading
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.cache import (
@@ -220,31 +220,34 @@ def test_ttl_is_passed_to_the_backend() -> None:
 # --- ResponseCache: fail-open -------------------------------------------------------------
 
 
-def test_unreadable_entry_is_a_miss(caplog: pytest.LogCaptureFixture) -> None:
+def test_unreadable_entry_is_a_miss() -> None:
     backend = InMemoryCache(10)
     cache = ResponseCache(backend, ttl_s=60)
     key = make_key(cache)
     backend.set(key, "{esto no es un resultado", ttl_s=60)
 
-    with caplog.at_level(logging.WARNING, logger="app.services.cache"):
+    with capture_logs() as events:
         assert cache.lookup(key) is None
 
-    assert "llm_cache_unavailable" in caplog.text
+    assert [(e["event"], e["log_level"], e["op"]) for e in events] == [
+        ("llm_cache_unavailable", "warning", "get")
+    ]
 
 
-def test_broken_backend_fails_open(caplog: pytest.LogCaptureFixture) -> None:
+def test_broken_backend_fails_open() -> None:
     cache = ResponseCache(BrokenBackend(), ttl_s=60)
     key = make_key(cache)
 
-    with caplog.at_level(logging.WARNING, logger="app.services.cache"):
+    with capture_logs() as events:
         assert cache.lookup(key) is None
         assert cache.store(key, make_result()) is False
 
-    messages = [record.getMessage() for record in caplog.records]
-    assert any("op=get" in message and "ConnectionError" in message for message in messages)
-    assert any("op=set" in message for message in messages)
-    assert key not in caplog.text
-    assert "Estimación confidencial" not in caplog.text
+    assert [(e["event"], e["op"], e["error"]) for e in events] == [
+        ("llm_cache_unavailable", "get", "ConnectionError"),
+        ("llm_cache_unavailable", "set", "ConnectionError"),
+    ]
+    assert key not in str(events)
+    assert "Estimación confidencial" not in str(events)
 
 
 # --- build_response_cache ---------------------------------------------------------------

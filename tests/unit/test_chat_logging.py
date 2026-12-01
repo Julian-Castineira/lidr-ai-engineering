@@ -1,8 +1,7 @@
 """Registro por turno del chat: métricas sí, textos nunca."""
 
-import logging
-
 import pytest
+from structlog.testing import capture_logs
 
 from app.services.estimation_service import log_chat_turn
 from app.services.schemas import QueryError, QueryResult
@@ -26,46 +25,39 @@ def make_result(**overrides: object) -> QueryResult:
     return QueryResult(**values)  # type: ignore[arg-type]
 
 
-def test_completed_turn_is_logged_with_metrics(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.INFO, logger="app.services.estimation_service"):
+def test_completed_turn_is_logged_with_metrics() -> None:
+    with capture_logs() as events:
         log_chat_turn(make_result(), prompt_version="v2", turn=2)
 
-    message = caplog.records[-1].getMessage()
-    assert caplog.records[-1].levelno == logging.INFO
-    for expected in (
-        "estimation_chat_completed",
-        "model=claude-haiku-5-5",
-        "input_tokens=4000",
-        "output_tokens=1500",
-        "latency_ms=3210",
-        "cost_usd=0.00115",
-        "finish_reason=stop",
-        "prompt_version=v2",
-        "turn=2",
-        "provider=anthropic",
-        "fallback_used=False",
-        "cache_hit=False",
-    ):
-        assert expected in message
-    assert SECRET_TEXT not in caplog.text
+    (event,) = events
+    assert event["event"] == "estimation_chat_completed"
+    assert event["log_level"] == "info"
+    assert event["provider"] == "anthropic"
+    assert event["model"] == "claude-haiku-5-5"
+    assert (event["input_tokens"], event["output_tokens"]) == (4_000, 1_500)
+    assert event["latency_ms"] == 3_210.0
+    assert event["cost_usd"] == pytest.approx(0.00115)
+    assert event["finish_reason"] == "stop"
+    assert event["prompt_version"] == "v2"
+    assert event["turn"] == 2
+    assert (event["fallback_used"], event["cache_hit"]) == (False, False)
+    assert SECRET_TEXT not in str(events)
 
 
-def test_cache_hit_turn_is_logged(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.INFO, logger="app.services.estimation_service"):
+def test_cache_hit_turn_is_logged() -> None:
+    with capture_logs() as events:
         log_chat_turn(make_result(cache_hit=True, attempts=0), prompt_version="v2", turn=1)
 
-    assert "cache_hit=True" in caplog.records[-1].getMessage()
+    assert events[-1]["cache_hit"] is True
 
 
-def test_failed_turn_is_logged_with_category(caplog: pytest.LogCaptureFixture) -> None:
+def test_failed_turn_is_logged_with_category() -> None:
     error = QueryError(error=SECRET_TEXT, error_type="rate_limit", status_code=429)
 
-    with caplog.at_level(logging.INFO, logger="app.services.estimation_service"):
+    with capture_logs() as events:
         log_chat_turn(error, prompt_version="v2", turn=1)
 
-    message = caplog.records[-1].getMessage()
-    assert caplog.records[-1].levelno == logging.WARNING
-    assert "estimation_chat_failed" in message
-    assert "error_type=rate_limit" in message
-    assert "turn=1" in message
-    assert SECRET_TEXT not in caplog.text
+    (event,) = events
+    assert (event["event"], event["log_level"]) == ("estimation_chat_failed", "warning")
+    assert (event["error_type"], event["status_code"], event["turn"]) == ("rate_limit", 429, 1)
+    assert SECRET_TEXT not in str(events)

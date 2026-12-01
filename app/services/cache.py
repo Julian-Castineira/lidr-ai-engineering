@@ -8,7 +8,6 @@ el proveedor. Nunca se registra el contenido de los mensajes ni de las respuesta
 
 import hashlib
 import json
-import logging
 import threading
 import time
 from collections import OrderedDict
@@ -16,11 +15,12 @@ from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
 import redis
+import structlog
 
 from app.config import Settings
 from app.services.schemas import ChatMessage, QueryError, QueryResult
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Sube si cambia el formato de la clave o del valor guardado: invalida toda la caché.
 KEY_VERSION = 1
@@ -154,7 +154,12 @@ class ResponseCache:
             return None
         latency_ms = (self._timer() - start) * 1000
         logger.info(
-            "llm_cache_hit key=%s provider=%s model=%s", key[:8], stored.provider, stored.model
+            "llm_cache_hit",
+            key=key[:8],
+            backend=self._backend_name,
+            provider=stored.provider,
+            model=stored.model,
+            latency_ms=round(latency_ms, 1),
         )
         return stored.model_copy(
             update={
@@ -181,16 +186,20 @@ class ResponseCache:
             self._unavailable("set", exc)
             return False
         logger.debug(
-            "llm_cache_store key=%s provider=%s model=%s", key[:8], result.provider, result.model
+            "llm_cache_store",
+            key=key[:8],
+            backend=self._backend_name,
+            provider=result.provider,
+            model=result.model,
         )
         return True
 
     def _unavailable(self, operation: str, exc: Exception) -> None:
         logger.warning(
-            "llm_cache_unavailable backend=%s op=%s error=%s",
-            self._backend_name,
-            operation,
-            type(exc).__name__,
+            "llm_cache_unavailable",
+            backend=self._backend_name,
+            op=operation,
+            error=type(exc).__name__,
         )
 
 

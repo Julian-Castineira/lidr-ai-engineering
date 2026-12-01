@@ -1,12 +1,12 @@
 """Tabla de precios de los modelos (Claude y Gemini) y cálculo determinista del coste."""
 
-import logging
 from datetime import date
 from decimal import Decimal
 
+import structlog
 from pydantic import BaseModel, TypeAdapter, field_validator
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Fecha en la que se comprobaron los precios en https://platform.claude.com/docs/en/about-claude/pricing
 # y https://aistudio.google.com/docs/pricing (Gemini, nivel de pago estándar).
@@ -117,7 +117,7 @@ def calculate_cost(
     table = pricing if pricing is not None else PRICING
     model_pricing = table.get(model) or (table.get(fallback_model) if fallback_model else None)
     if model_pricing is None:
-        logger.warning("No hay precio configurado para el modelo %r; cost_usd = None", model)
+        logger.warning("pricing_missing", model=model)
         return None
 
     prompt_tokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens

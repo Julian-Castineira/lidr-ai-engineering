@@ -1,6 +1,5 @@
 """Pasarela multiproveedor: contrato, política de reintentos y fallback, y registro."""
 
-import logging
 import os
 import subprocess
 import sys
@@ -8,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from app.services.llm_gateway import LLMGateway, map_litellm_error
+from structlog.testing import capture_logs
 
 from app.config import Settings
+from app.services.llm_gateway import LLMGateway, map_litellm_error
 from app.services.schemas import ChatMessage, QueryError, QueryResult
 from tests.conftest import (
     FAKE_GEMINI_KEY,
@@ -195,19 +195,19 @@ async def test_single_model_chain_returns_its_own_error(settings: Settings) -> N
     assert result.error_type == "server"
 
 
-async def test_truncated_backup_response_is_flagged(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_truncated_backup_response_is_flagged(settings: Settings) -> None:
     fake = FakeLiteLLM(
         {PRIMARY: [make_litellm_error("529")], BACKUP: [backup_response(finish_reason="length")]}
     )
 
-    with caplog.at_level(logging.WARNING, logger="app.services.llm_gateway"):
+    with capture_logs() as events:
         result = await ask(settings, fake)
 
     assert isinstance(result, QueryResult)
     assert result.stop_reason == "length"
-    assert "truncada" in caplog.text
+    (truncated,) = [e for e in events if e["event"] == "llm_response_truncated"]
+    assert truncated["log_level"] == "warning"
+    assert (truncated["provider"], truncated["model"]) == ("gemini", "gemini-3.5-flash-lite")
 
 
 async def test_backup_cost_uses_its_own_price(settings: Settings) -> None:
@@ -247,26 +247,21 @@ async def test_missing_primary_key_is_a_configuration_error(settings: Settings) 
     assert fake.calls == []
 
 
-async def test_failed_attempts_are_logged_without_content(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_failed_attempts_are_logged_without_content(settings: Settings) -> None:
     fake = FakeLiteLLM({PRIMARY: [make_litellm_error("529")], BACKUP: [backup_response()]})
 
-    with caplog.at_level(logging.WARNING, logger="app.services.llm_gateway"):
+    with capture_logs() as events:
         await ask(settings, fake)
 
-    failures = [r.getMessage() for r in caplog.records if "llm_attempt_failed" in r.getMessage()]
-    assert len(failures) == 1
-    for expected in (
-        "provider=anthropic",
-        "model=claude-haiku-5-5",
-        "error_type=server",
-        "attempt=1",
-        "action=rotate",
-    ):
-        assert expected in failures[0]
-    assert "Transcripción confidencial" not in caplog.text
-    assert FAKE_KEY not in caplog.text
+    (failure,) = [e for e in events if e["event"] == "llm_call_failed"]
+    assert failure["log_level"] == "warning"
+    assert failure["provider"] == "anthropic"
+    assert failure["model"] == "claude-haiku-5-5"
+    assert failure["error_type"] == "server"
+    assert failure["attempt"] == 1
+    assert failure["action"] == "rotate"
+    assert "Transcripción confidencial" not in str(events)
+    assert FAKE_KEY not in str(events)
 
 
 @pytest.mark.parametrize(
@@ -292,17 +287,16 @@ def test_map_litellm_error(kind: str, error_type: str) -> None:
     assert error.error_type == error_type
 
 
-async def test_backup_without_key_is_skipped(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_backup_without_key_is_skipped(settings: Settings) -> None:
     without_gemini = settings.model_copy(update={"gemini_api_key": None})
 
-    with caplog.at_level(logging.WARNING, logger="app.services.llm_gateway"):
+    with capture_logs() as events:
         chain = gateway(without_gemini, FakeLiteLLM()).routes
 
     assert [route.litellm_model for route in chain] == [PRIMARY]
-    assert "GEMINI_API_KEY" in caplog.text
-    assert FAKE_KEY not in caplog.text
+    (skipped,) = [e for e in events if e["event"] == "llm_fallback_skipped"]
+    assert skipped["missing"] == "GEMINI_API_KEY"
+    assert FAKE_KEY not in str(events)
 
 
 def test_route_repr_hides_the_key(settings: Settings) -> None:

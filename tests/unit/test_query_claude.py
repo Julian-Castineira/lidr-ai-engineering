@@ -1,7 +1,7 @@
-import logging
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.llm_service import query_claude
@@ -114,24 +114,24 @@ def test_missing_api_key(settings_without_key: Settings) -> None:
     assert client.calls == []
 
 
-def test_truncated_response_warns(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+def test_truncated_response_warns(settings: Settings) -> None:
     client = FakeClient(make_message("Texto parc", stop_reason="max_tokens"))
 
-    with caplog.at_level(logging.WARNING):
+    with capture_logs() as events:
         result = run(client, settings, "Hola")
 
     assert isinstance(result, QueryResult)
     assert result.content == "Texto parc"
     assert result.stop_reason == "max_tokens"
-    assert "max_tokens" in caplog.text
+    assert "llm_response_truncated" in [event["event"] for event in events]
 
 
-def test_refusal_is_a_typed_error(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+def test_refusal_is_a_typed_error(settings: Settings) -> None:
     client = FakeClient(
         make_message("texto parcial", stop_reason="refusal", refusal_category="cyber")
     )
 
-    with caplog.at_level(logging.WARNING):
+    with capture_logs() as events:
         result = run(client, settings, "Hola")
 
     assert isinstance(result, QueryError)
@@ -139,7 +139,8 @@ def test_refusal_is_a_typed_error(settings: Settings, caplog: pytest.LogCaptureF
     assert "cyber" in result.error
     assert "texto parcial" not in result.error
     assert result.status_code is None
-    assert "refusal" in caplog.text
+    (refusal,) = [e for e in events if e["event"] == "llm_refusal"]
+    assert refusal["category"] == "cyber"
 
 
 def test_refusal_without_category(settings: Settings) -> None:

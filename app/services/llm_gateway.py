@@ -13,7 +13,6 @@ import os
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
-import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
@@ -23,6 +22,7 @@ from typing import Any, Literal
 import anyio
 import anyio.to_thread
 import litellm
+import structlog
 from litellm import exceptions as errors
 from openai import APIError as ProviderAPIError  # base de todas las excepciones de LiteLLM
 from pydantic import SecretStr
@@ -34,7 +34,7 @@ from app.services.schemas import ChatMessage, ErrorType, QueryError, QueryResult
 
 litellm.suppress_debug_info = True
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 Action = Literal["retry", "rotate", "propagate"]
 
@@ -164,10 +164,10 @@ class LLMGateway:
                 key = settings.api_key_for(provider)
                 if key is None:
                     logger.warning(
-                        "llm_fallback_skipped provider=%s model=%s missing=%s",
-                        provider,
-                        model,
-                        api_key_variable(provider),
+                        "llm_fallback_skipped",
+                        provider=provider,
+                        model=model,
+                        missing=api_key_variable(provider),
                     )
                     continue
                 routes.append(ModelRoute(provider, model, key))
@@ -227,6 +227,7 @@ class LLMGateway:
             while True:
                 attempts += 1
                 request = self._request(route, messages, system, max_tokens, effort)
+                self._log_started(route, attempts)
                 start = time.perf_counter()
                 try:
                     response = await self._acompletion(**request)
@@ -333,18 +334,20 @@ class LLMGateway:
             return "retry"
         return "rotate"
 
+    def _log_started(self, route: ModelRoute, attempt: int) -> None:
+        logger.info("llm_call_started", provider=route.provider, model=route.model, attempt=attempt)
+
     def _log_failure(
         self, route: ModelRoute, error: QueryError, attempt: int, action: Action
     ) -> None:
         logger.warning(
-            "llm_attempt_failed provider=%s model=%s error_type=%s status_code=%s attempt=%d "
-            "action=%s",
-            route.provider,
-            route.model,
-            error.error_type,
-            error.status_code,
-            attempt,
-            action,
+            "llm_call_failed",
+            provider=route.provider,
+            model=route.model,
+            attempt=attempt,
+            error_type=error.error_type,
+            status_code=error.status_code,
+            action=action,
         )
 
     def _exhausted(self, last_error: QueryError | None) -> QueryError:
@@ -378,6 +381,7 @@ class LLMGateway:
             latency_ms=latency_ms,
             fallback_used=fallback_used,
             attempts=attempts,
+            streaming=False,
         )
 
     def _build_result(
@@ -393,29 +397,22 @@ class LLMGateway:
         latency_ms: float,
         fallback_used: bool,
         attempts: int,
+        streaming: bool,
     ) -> QueryResult | QueryError:
         if finish_reason == "content_filter":
             logger.warning(
-                "El modelo declinó la petición (provider=%s, model=%s)", route.provider, route.model
+                "llm_refusal", provider=route.provider, model=route.model, attempt=attempts
             )
             return QueryError(
                 error="El modelo declinó la petición (filtro de contenido).",
                 error_type="refusal",
             )
         if finish_reason == "length":
-            logger.warning(
-                "Respuesta truncada: se alcanzó max_tokens (provider=%s, model=%s)",
-                route.provider,
-                route.model,
-            )
+            logger.warning("llm_response_truncated", provider=route.provider, model=route.model)
         model = _strip_provider(response_model or route.model)
         cost: float | None = None
         if input_tokens is None or output_tokens is None:
-            logger.warning(
-                "La respuesta no informa el uso de tokens (provider=%s, model=%s)",
-                route.provider,
-                route.model,
-            )
+            logger.warning("llm_usage_missing", provider=route.provider, model=route.model)
             input_tokens = output_tokens = 0
         else:
             cost = calculate_cost(
@@ -425,6 +422,19 @@ class LLMGateway:
                 pricing=load_pricing(self._settings.pricing_json),
                 fallback_model=route.model,
             )
+        logger.info(
+            "llm_call_completed",
+            provider=route.provider,
+            model=model,
+            attempt=attempts,
+            latency_ms=round(latency_ms, 1),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost,
+            finish_reason=finish_reason,
+            fallback_used=fallback_used,
+            streaming=streaming,
+        )
         return QueryResult(
             content=text,
             model=model,
@@ -522,6 +532,7 @@ class GatewayStream:
             while True:
                 attempts += 1
                 state = _StreamState()
+                gateway._log_started(route, attempts)
                 start = time.perf_counter()
                 try:
                     chunks = iter(gateway._completion(**self._build_request(route)))
@@ -562,6 +573,7 @@ class GatewayStream:
                     latency_ms=(time.perf_counter() - start) * 1000,
                     fallback_used=index > 0,
                     attempts=attempts,
+                    streaming=True,
                 )
                 if cache is not None and self._cache_key is not None:
                     cache.store(self._cache_key, self._result)

@@ -1,12 +1,12 @@
 """POST /api/v1/estimate con el LLM simulado: contrato, errores, fallback y registro."""
 
-import logging
 from collections.abc import Iterator
 from decimal import Decimal
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from app.config import Settings, get_settings
 from app.routers.estimations import get_llm_gateway
@@ -116,13 +116,13 @@ def test_finish_reason_is_normalized(
     assert result["body"]["finish_reason"] == finish_reason  # type: ignore[index]
 
 
-def test_truncation_is_logged(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+def test_truncation_is_logged(settings: Settings) -> None:
     fake = primary_only(make_model_response(ESTIMATION, finish_reason="length"))
 
-    with caplog.at_level(logging.WARNING):
+    with capture_logs() as events:
         post(build_client(settings, fake))
 
-    assert any("truncada" in record.getMessage() for record in caplog.records)
+    assert "llm_response_truncated" in [event["event"] for event in events]
 
 
 @pytest.mark.parametrize(
@@ -270,46 +270,39 @@ def test_all_providers_failed_is_503(settings: Settings) -> None:
     assert "error 500" not in detail["message"]
 
 
-def test_success_is_logged_without_transcription(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_success_is_logged_without_transcription(settings: Settings) -> None:
     fake = primary_only(make_model_response(ESTIMATION, input_tokens=4_000, output_tokens=1_000))
 
-    with caplog.at_level(logging.DEBUG):
+    with capture_logs() as events:
         post(build_client(settings, fake))
 
-    logged = "\n".join(record.getMessage() for record in caplog.records)
-    for field in (
-        "provider=anthropic",
-        "model=claude-haiku-5-5",
-        "fallback_used=False",
-        "cache_hit=False",
-        "attempts=1",
-        "input_tokens=4000",
-        "output_tokens=1000",
-        "latency_ms=",
-        "cost_usd=0.0009",
-        "finish_reason=stop",
-        "prompt_version=v2",
-    ):
-        assert field in logged
+    (completed,) = [e for e in events if e["event"] == "estimation_completed"]
+    assert completed["log_level"] == "info"
+    assert completed["provider"] == "anthropic"
+    assert completed["model"] == "claude-haiku-5-5"
+    assert (completed["fallback_used"], completed["cache_hit"]) == (False, False)
+    assert completed["attempts"] == 1
+    assert (completed["input_tokens"], completed["output_tokens"]) == (4_000, 1_000)
+    assert completed["latency_ms"] >= 0
+    assert completed["cost_usd"] == pytest.approx(0.0009)
+    assert completed["finish_reason"] == "stop"
+    assert completed["prompt_version"] == "v2"
+    logged = str(events)
     assert "Ana Pérez" not in logged
     assert "ana@ejemplo.test" not in logged
     assert ESTIMATION not in logged
 
 
-def test_failure_is_logged_without_transcription(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_failure_is_logged_without_transcription(settings: Settings) -> None:
     single = settings.model_copy(update={"fallback_models": [], "max_retries": 0})
     fake = primary_only(make_litellm_error("429"))
 
-    with caplog.at_level(logging.DEBUG):
+    with capture_logs() as events:
         post(build_client(single, fake))
 
-    logged = "\n".join(record.getMessage() for record in caplog.records)
-    assert "error_type=rate_limit" in logged
-    assert "Ana Pérez" not in logged
+    (failed,) = [e for e in events if e["event"] == "estimation_failed"]
+    assert (failed["log_level"], failed["error_type"]) == ("warning", "rate_limit")
+    assert "Ana Pérez" not in str(events)
 
 
 def test_rates_from_settings_reach_the_prompt(settings: Settings) -> None:

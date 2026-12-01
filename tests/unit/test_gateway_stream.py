@@ -1,8 +1,7 @@
 """Streaming de la pasarela: fallback solo antes del primer fragmento."""
 
-import logging
-
 import pytest
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.llm_gateway import GatewayStream, LLMGateway
@@ -124,17 +123,17 @@ def test_content_filter_is_a_refusal(settings: Settings) -> None:
     assert fake.models_called() == [PRIMARY]
 
 
-def test_stream_without_usage_chunk(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+def test_stream_without_usage_chunk(settings: Settings) -> None:
     fake = FakeLiteLLM({PRIMARY: [make_stream_chunks(["Hola"], input_tokens=None)]})
     text_stream = stream(settings, fake)
 
-    with caplog.at_level(logging.WARNING, logger="app.services.llm_gateway"):
+    with capture_logs() as events:
         assert list(text_stream) == ["Hola"]
 
     result = text_stream.result
     assert isinstance(result, QueryResult)
     assert (result.input_tokens, result.output_tokens, result.cost_usd) == (0, 0, None)
-    assert "uso de tokens" in caplog.text
+    assert "llm_usage_missing" in [event["event"] for event in events]
 
 
 def test_second_iteration_is_empty(settings: Settings) -> None:

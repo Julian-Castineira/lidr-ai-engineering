@@ -1,8 +1,8 @@
-import logging
 from typing import Any
 
 import pytest
 from anthropic.types import MessageParam
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.llm_service import call_raw, stream_raw
@@ -102,19 +102,17 @@ def test_refusal(settings: Settings) -> None:
     assert text_stream.result.error_type == "refusal"
 
 
-def test_truncated_response_logs_warning(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_truncated_response_logs_warning(settings: Settings) -> None:
     text_stream = stream(
         FakeClient(make_message("Texto cortado", stop_reason="max_tokens")), settings
     )
 
-    with caplog.at_level(logging.WARNING, logger="app.services.llm_service"):
+    with capture_logs() as events:
         assert "".join(text_stream) == "Texto cortado"
 
     assert isinstance(text_stream.result, QueryResult)
     assert text_stream.result.stop_reason == "max_tokens"
-    assert "max_tokens" in caplog.text
+    assert "llm_response_truncated" in [event["event"] for event in events]
 
 
 def test_request_matches_call_raw(settings: Settings) -> None:

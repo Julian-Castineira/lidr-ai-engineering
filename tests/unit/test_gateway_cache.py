@@ -1,8 +1,7 @@
 """Caché de respuestas integrada en la pasarela (consulta normal y en streaming)."""
 
-import logging
-
 import pytest
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.cache import InMemoryCache, ResponseCache
@@ -112,18 +111,16 @@ async def test_errors_are_not_cached(settings: Settings) -> None:
 
 
 @pytest.mark.anyio
-async def test_broken_cache_fails_open(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_broken_cache_fails_open(settings: Settings) -> None:
     fake = FakeLiteLLM({PRIMARY: [make_model_response(ANSWER)]})
     llm = gateway(settings, fake, ResponseCache(BrokenBackend(), ttl_s=60, backend_name="redis"))
 
-    with caplog.at_level(logging.WARNING, logger="app.services.cache"):
+    with capture_logs() as events:
         result = await ask(llm)
 
     assert isinstance(result, QueryResult)
     assert (result.content, result.cache_hit) == (ANSWER, False)
-    assert "llm_cache_unavailable" in caplog.text
+    assert "llm_cache_unavailable" in [event["event"] for event in events]
 
 
 @pytest.mark.anyio
@@ -177,19 +174,18 @@ async def test_stream_answer_is_stored_for_later_queries(settings: Settings) -> 
 
 
 @pytest.mark.anyio
-async def test_cache_logs_carry_no_content(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_cache_logs_carry_no_content(settings: Settings) -> None:
     fake = FakeLiteLLM({PRIMARY: [make_model_response(ANSWER)]})
     llm = gateway(settings, fake, memory_cache())
 
-    with caplog.at_level(logging.DEBUG):
+    with capture_logs() as events:
         await ask(llm)
         await ask(llm)
 
-    assert "llm_cache_hit" in caplog.text
-    assert "Ana Pérez" not in caplog.text
-    assert ANSWER not in caplog.text
+    names = [event["event"] for event in events]
+    assert {"llm_cache_store", "llm_cache_hit"} <= set(names)
+    assert "Ana Pérez" not in str(events)
+    assert ANSWER not in str(events)
 
 
 @pytest.mark.anyio

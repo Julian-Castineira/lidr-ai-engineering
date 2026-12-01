@@ -1,6 +1,5 @@
 """Estimación de proyectos con arquitectura CAG: contexto precargado + una llamada al LLM."""
 
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -8,13 +7,15 @@ from pathlib import Path
 from string import Template
 from typing import Literal
 
+import structlog
+
 from app.config import Settings, get_settings
 from app.context.examples import ESTIMATION_EXAMPLES, format_eur, load_examples, render_example
 from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS
 from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ChatMessage, QueryError, QueryResult
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 PROMPT_VERSION = "v2"
@@ -79,30 +80,19 @@ async def estimate(
     )
     if isinstance(result, QueryError):
         logger.warning(
-            "estimation_failed error_type=%s status_code=%s prompt_version=%s",
-            result.error_type,
-            result.status_code,
-            prompt.prompt_version,
+            "estimation_failed",
+            error_type=result.error_type,
+            status_code=result.status_code,
+            prompt_version=prompt.prompt_version,
         )
         return result
 
     finish_reason = to_finish_reason(result.stop_reason)
     logger.info(
-        "estimation_completed provider=%s model=%s fallback_used=%s cache_hit=%s attempts=%d "
-        "input_tokens=%d output_tokens=%d latency_ms=%.0f cost_usd=%s finish_reason=%s "
-        "stop_reason=%s prompt_version=%s",
-        result.provider,
-        result.model,
-        result.fallback_used,
-        result.cache_hit,
-        result.attempts,
-        result.input_tokens,
-        result.output_tokens,
-        result.latency_ms,
-        result.cost_usd,
-        finish_reason,
-        result.stop_reason,
-        prompt.prompt_version,
+        "estimation_completed",
+        **_metrics(result),
+        finish_reason=finish_reason,
+        prompt_version=prompt.prompt_version,
     )
     return EstimationOutcome(
         result=result, finish_reason=finish_reason, prompt_version=prompt.prompt_version
@@ -254,27 +244,33 @@ def log_chat_turn(result: QueryResult | QueryError, *, prompt_version: str, turn
     """Registra las métricas de un turno del chat; nunca su texto ni el de la respuesta."""
     if isinstance(result, QueryError):
         logger.warning(
-            "estimation_chat_failed error_type=%s status_code=%s prompt_version=%s turn=%d",
-            result.error_type,
-            result.status_code,
-            prompt_version,
-            turn,
+            "estimation_chat_failed",
+            error_type=result.error_type,
+            status_code=result.status_code,
+            prompt_version=prompt_version,
+            turn=turn,
         )
         return
     logger.info(
-        "estimation_chat_completed provider=%s model=%s fallback_used=%s cache_hit=%s "
-        "input_tokens=%d output_tokens=%d latency_ms=%.0f cost_usd=%s finish_reason=%s "
-        "stop_reason=%s prompt_version=%s turn=%d",
-        result.provider,
-        result.model,
-        result.fallback_used,
-        result.cache_hit,
-        result.input_tokens,
-        result.output_tokens,
-        result.latency_ms,
-        result.cost_usd,
-        to_finish_reason(result.stop_reason),
-        result.stop_reason,
-        prompt_version,
-        turn,
+        "estimation_chat_completed",
+        **_metrics(result),
+        finish_reason=to_finish_reason(result.stop_reason),
+        prompt_version=prompt_version,
+        turn=turn,
     )
+
+
+def _metrics(result: QueryResult) -> dict[str, object]:
+    """Campos de métricas comunes a los eventos de estimación (nunca el contenido)."""
+    return {
+        "provider": result.provider,
+        "model": result.model,
+        "fallback_used": result.fallback_used,
+        "cache_hit": result.cache_hit,
+        "attempts": result.attempts,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "latency_ms": round(result.latency_ms, 1),
+        "cost_usd": result.cost_usd,
+        "stop_reason": result.stop_reason,
+    }

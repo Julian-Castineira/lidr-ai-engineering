@@ -30,7 +30,7 @@
 
 ## 4. Eventos estructurados
 
-- [ ] 4.1 Migrar `app/services/llm_gateway.py` a structlog con el ciclo de vida `llm_call_started` / `llm_call_completed` / `llm_call_failed` y los eventos `llm_response_truncated`, `llm_refusal`, `llm_usage_missing` y `llm_fallback_skipped` (D3, D4). Primero se adaptan los tests de la pasarela a `capture_logs` y se añaden:
+- [x] 4.1 Migrar `app/services/llm_gateway.py` a structlog con el ciclo de vida `llm_call_started` / `llm_call_completed` / `llm_call_failed` y los eventos `llm_response_truncated`, `llm_refusal`, `llm_usage_missing` y `llm_fallback_skipped` (D3, D4). Primero se adaptan los tests de la pasarela a `capture_logs` y se añaden:
   - llamada correcta con los campos del ciclo de vida;
   - secuencia completa de un fallback (fallo del principal con `rotate` y llamada correcta del respaldo con intento 2);
   - streaming con `streaming` verdadero;
@@ -38,7 +38,7 @@
   - un acierto de caché sin eventos `llm_call_*`.
 
   Verificar rojo y luego verde.
-- [ ] 4.2 Migrar `app/services/cache.py`, `estimation_service.py`, `llm_service.py` y `pricing.py` a eventos estructurados (D3), adaptando a `capture_logs` sus tests (caché, endpoint, registro del chat, consulta nativa, streaming nativo y precios). Verificar que se conservan los nombres de evento, los campos y la ausencia de contenido.
+- [x] 4.2 Migrar `app/services/cache.py`, `estimation_service.py`, `llm_service.py` y `pricing.py` a eventos estructurados (D3), adaptando a `capture_logs` sus tests (caché, endpoint, registro del chat, consulta nativa, streaming nativo y precios). Verificar que se conservan los nombres de evento, los campos y la ausencia de contenido.
 - [ ] 4.3 Escribir la prueba de punta a punta sin contenido y verificarla: una estimación con LiteLLM simulado, `LOG_FORMAT=json` y `LOG_LEVEL=DEBUG`, en la que ninguna línea contiene la transcripción, la estimación ni la API key.
 
 ## 5. Chat

@@ -4,19 +4,19 @@
 Sesión 1. El endpoint y el chat usan la pasarela multiproveedor (`llm_gateway.py`).
 """
 
-import logging
 import time
 from collections.abc import Iterator, Sequence
 from typing import Any
 
 import anthropic
+import structlog
 from anthropic.types import Message, MessageParam
 
 from app.config import Effort, Settings, get_settings
 from app.services.pricing import calculate_cost, load_pricing
 from app.services.schemas import ErrorType, QueryError, QueryResult
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def _api_key(settings: Settings) -> str | None:
@@ -230,7 +230,12 @@ def _missing_key_error() -> QueryError:
 
 def _failed_call(exc: anthropic.AnthropicError, requested_model: str) -> QueryError:
     error = map_error(exc)
-    logger.warning("Llamada a %s fallida: %s (%s)", requested_model, error.error_type, error.error)
+    logger.warning(
+        "llm_native_call_failed",
+        model=requested_model,
+        error_type=error.error_type,
+        status_code=error.status_code,
+    )
     return error
 
 
@@ -428,7 +433,7 @@ def _to_result(
     # stop_reason se comprueba antes de leer el contenido.
     if response.stop_reason == "refusal":
         category = response.stop_details.category if response.stop_details else None
-        logger.warning("El modelo declinó la petición (refusal, categoría %s)", category)
+        logger.warning("llm_refusal", provider="anthropic", category=category)
         return QueryError(
             error=f"El modelo declinó la petición (categoría: {category or 'no informada'}).",
             error_type="refusal",
@@ -439,8 +444,10 @@ def _to_result(
     thinking = [block.thinking for block in response.content if block.type == "thinking"]
     if response.stop_reason == "max_tokens":
         logger.warning(
-            "Respuesta truncada: se alcanzó max_tokens (%s tokens de salida)",
-            response.usage.output_tokens,
+            "llm_response_truncated",
+            provider="anthropic",
+            model=response.model,
+            output_tokens=response.usage.output_tokens,
         )
 
     usage = response.usage
