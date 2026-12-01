@@ -97,8 +97,8 @@
 
 ## 9. Verificación final
 
-- [ ] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones.
-- [ ] 9.2 Probar a mano `uv run streamlit run streamlit_app.py` con la transcripción de prueba de la Sesión 2 (landing + HubSpot + blog) y la repregunta «¿y sin el blog?». Marcar el checklist del enunciado:
+- [x] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones.
+- [x] 9.2 Probar a mano `uv run streamlit run streamlit_app.py` con la transcripción de prueba de la Sesión 2 (landing + HubSpot + blog) y la repregunta «¿y sin el blog?». Marcar el checklist del enunciado:
   - la interfaz se abre;
   - llega la estimación;
   - la conversación persiste;
