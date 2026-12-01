@@ -28,7 +28,11 @@ pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-m 'not live' -ra"
 markers = [
-    "live: llamadas reales a la API de Anthropic (con coste); se activan con `pytest -m live`",
+    "live: llamadas reales a las APIs de Anthropic y Gemini (con coste); se activan con `pytest -m live`",
+]
+filterwarnings = [
+    # Tipos internos de LiteLLM (TypedDict con ReadOnly) al generar sus esquemas de pydantic.
+    "ignore:Item .* is using the `ReadOnly` qualifier:UserWarning",
 ]
 
 [tool.ruff]

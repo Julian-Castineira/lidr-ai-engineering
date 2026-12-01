@@ -130,8 +130,9 @@ Ver `proposal.md` (Why). Estado de partida y hechos verificados en el spike del 
 ### 7. LiteLLM sin red al importar y con los registros acotados
 
 - **Sin red:** `llm_gateway.py` hace `os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")` antes de `import litellm` y fija `litellm.suppress_debug_info = True`.
+- **Sin volcar `.env`:** también fija `LITELLM_MODE=PRODUCTION` antes del import. En su modo por defecto (`DEV`), `import litellm` ejecuta `load_dotenv()` y copia todo el `.env` a `os.environ`, verificado durante la implementación. Eso expondría las claves a cualquier proceso hijo y haría que los tests vieran la clave real. La configuración sigue leyéndose solo con pydantic-settings.
 - **Registros:** `main.configure_logging` añade los loggers `LiteLLM`, `LiteLLM Router` y `LiteLLM Proxy` a `SDK_LOGGERS`, para mantenerlos en WARNING como mínimo, porque en DEBUG registran los cuerpos de las peticiones.
-- **Por qué:** importar no debe descargar nada de terceros, los tests deben funcionar sin red y el coste lo calcula la tabla propia y verificada.
+- **Por qué:** importar no debe descargar nada de terceros ni alterar el entorno del proceso, los tests deben funcionar sin red ni claves reales y el coste lo calcula la tabla propia y verificada.
 
 ### 8. Migración de las capas
 

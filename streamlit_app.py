@@ -6,6 +6,8 @@ configuración del proyecto. Streamlit vuelve a ejecutar este script en cada int
 lo que debe persistir vive en `st.session_state`.
 """
 
+from typing import cast
+
 import streamlit as st
 
 from app import config
@@ -14,13 +16,12 @@ from app.services import llm_service
 from app.services.estimation_service import (
     PROMPT_VERSION,
     ChatInputError,
-    ChatMessage,
     build_chat_request,
     build_system_prompt,
     log_chat_turn,
     to_finish_reason,
 )
-from app.services.schemas import ERROR_MESSAGES, QueryError, QueryResult
+from app.services.schemas import ERROR_MESSAGES, ChatMessage, QueryError, QueryResult
 
 st.set_page_config(page_title="Estimador CAG", page_icon="📋")
 
@@ -75,7 +76,7 @@ if prompt := st.chat_input(placeholder, key="chat_input"):
         if not api_key_missing:
             with st.chat_message("assistant"):
                 text_stream = llm_service.stream_raw(
-                    request.messages,
+                    cast("list[llm_service.LLMMessage]", request.messages),
                     system=request.system,
                     client=get_client(),
                     settings=settings,

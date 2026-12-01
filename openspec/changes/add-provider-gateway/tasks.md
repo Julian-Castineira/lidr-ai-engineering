@@ -33,12 +33,12 @@
 
 ## 4. Pasarela: consulta asíncrona y política de fallback
 
-- [ ] 4.1 Añadir a `tests/conftest.py` los dobles de LiteLLM:
+- [x] 4.1 Añadir a `tests/conftest.py` los dobles de LiteLLM:
   - constructores de `ModelResponse` reales (texto, modelo, `finish_reason`, `usage`);
   - excepciones reales de `litellm` por categoría;
   - funciones `completion`/`acompletion` falsas con una cola de respuestas por modelo que registran las llamadas;
   - un `sleep` falso que registra las esperas.
-- [ ] 4.2 Escribir tests de `LLMGateway.acomplete` y `map_litellm_error` y verificar rojo:
+- [x] 4.2 Escribir tests de `LLMGateway.acomplete` y `map_litellm_error` y verificar rojo:
   - responde el principal: contrato completo, `cost_usd` 0,0009, `fallback_used` falso y 1 intento;
   - parámetros enviados: system como primer mensaje, `max_tokens`, `reasoning_effort`, `api_key` de la ruta, `num_retries=0` y `max_retries=0`, sin muestreo;
   - Gemini con `effort` `max` se acota a `high`;
@@ -53,8 +53,8 @@
   - modelo sin precio da `cost_usd` nulo;
   - principal sin clave da `configuration`, nombra la variable y no hace ninguna llamada;
   - aviso `llm_attempt_failed` con proveedor, modelo, categoría, intento y acción, sin el texto de los mensajes.
-- [ ] 4.3 Implementar `app/services/llm_gateway.py` con `ModelRoute`, `LLMGateway.from_settings`, `acomplete` y `map_litellm_error` (D1–D5, D7, D10). Verificar que pasan los tests de 4.2 y que `import app.services.llm_gateway` no hace peticiones de red (`LITELLM_LOCAL_MODEL_COST_MAP` fijada antes del import).
-- [ ] 4.4 Comprobar con un test que `from_settings` omite un respaldo sin clave y registra un aviso con `GEMINI_API_KEY` y sin ningún valor secreto.
+- [x] 4.3 Implementar `app/services/llm_gateway.py` con `ModelRoute`, `LLMGateway.from_settings`, `acomplete` y `map_litellm_error` (D1–D5, D7, D10). Verificar que pasan los tests de 4.2 y que `import app.services.llm_gateway` no hace peticiones de red (`LITELLM_LOCAL_MODEL_COST_MAP` fijada antes del import).
+- [x] 4.4 Comprobar con un test que `from_settings` omite un respaldo sin clave y registra un aviso con `GEMINI_API_KEY` y sin ningún valor secreto.
 
 ## 5. Pasarela: streaming
 

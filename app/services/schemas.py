@@ -1,8 +1,16 @@
 """Contratos de salida del servicio de LLM."""
 
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
+
+
+class ChatMessage(TypedDict):
+    """Mensaje de una conversación (usuario o asistente) con contenido de texto."""
+
+    role: Literal["user", "assistant"]
+    content: str
+
 
 ErrorType = Literal[
     "configuration",

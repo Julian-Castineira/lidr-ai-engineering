@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from string import Template
-from typing import Literal, TypedDict
+from typing import Literal
 
 from app.config import Settings, get_settings
 from app.context.examples import ESTIMATION_EXAMPLES, format_eur, load_examples, render_example
 from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS
-from app.services.llm_service import AsyncLLMClient, LLMMessage, aquery_claude
-from app.services.schemas import QueryError, QueryResult
+from app.services.llm_service import AsyncLLMClient, aquery_claude
+from app.services.schemas import ChatMessage, QueryError, QueryResult
 
 logger = logging.getLogger(__name__)
 
@@ -37,17 +37,10 @@ class EstimationOutcome:
     prompt_version: str
 
 
-class ChatMessage(TypedDict):
-    """Mensaje del chat tal como lo ve el usuario (la transcripción, sin delimitar)."""
-
-    role: Literal["user", "assistant"]
-    content: str
-
-
 @dataclass(frozen=True)
 class ChatRequest:
     system: str
-    messages: list[LLMMessage]
+    messages: list[ChatMessage]
     prompt_version: str
 
 
@@ -231,7 +224,7 @@ def build_chat_request(
         )
 
     prompt = build_estimation_prompt(transcription, settings=settings)
-    messages: list[LLMMessage] = [{"role": "user", "content": prompt.user_message}]
+    messages: list[ChatMessage] = [{"role": "user", "content": prompt.user_message}]
     for message in history[1:]:
         content = message["content"].strip()
         if message["role"] == "user":

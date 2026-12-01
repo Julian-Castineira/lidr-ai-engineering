@@ -5,10 +5,10 @@ import pytest
 from app.config import Settings
 from app.services.estimation_service import (
     ChatInputError,
-    ChatMessage,
     build_chat_request,
     build_estimation_prompt,
 )
+from app.services.schemas import ChatMessage
 
 TRANSCRIPTION = (
     "Cliente: queremos una landing para captar alumnos, conectada a HubSpot, y un blog "
