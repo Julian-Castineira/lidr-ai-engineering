@@ -120,8 +120,8 @@
 
 ## 10. Verificación final
 
-- [ ] 10.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones.
-- [ ] 10.2 Probar a mano:
+- [x] 10.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, todos en verde y sin regresiones.
+- [x] 10.2 Probar a mano:
   - `uv run uvicorn app.main:app` con una estimación real (responde Anthropic, `fallback_used` falso);
   - el mismo flujo con `LLM_MODEL` inválido (responde Gemini);
   - el chat de Streamlit con la transcripción de prueba, con la barra lateral mostrando el proveedor.
