@@ -14,18 +14,21 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import anyio
+import anyio.to_thread
 import litellm
 from litellm import exceptions as errors
 from openai import APIError as ProviderAPIError  # base de todas las excepciones de LiteLLM
 from pydantic import SecretStr
 
 from app.config import Effort, Provider, Settings, api_key_variable
+from app.services.cache import ResponseCache, build_response_cache
 from app.services.pricing import calculate_cost, load_pricing
 from app.services.schemas import ChatMessage, ErrorType, QueryError, QueryResult
 
@@ -106,6 +109,9 @@ class LLMGateway:
       después se pasa al siguiente modelo.
     - `server`, `not_found`, `api`: se pasa al siguiente modelo de inmediato.
     - Si fallan todos (con al menos un respaldo): `all_providers_failed`.
+
+    Con una caché configurada, una consulta idéntica a otra reciente se sirve desde ella sin
+    llamar al proveedor (ver `app/services/cache.py`).
     """
 
     def __init__(
@@ -114,6 +120,7 @@ class LLMGateway:
         *,
         settings: Settings,
         configuration_error: QueryError | None = None,
+        cache: ResponseCache | None = None,
         completion: Callable[..., Any] = litellm.completion,
         acompletion: Callable[..., Awaitable[Any]] = litellm.acompletion,
         sleep: Callable[[float], None] = time.sleep,
@@ -122,6 +129,7 @@ class LLMGateway:
         self._routes = tuple(routes)
         self._settings = settings
         self._configuration_error = configuration_error
+        self._cache = cache
         self._completion = completion
         self._acompletion = acompletion
         self._sleep = sleep
@@ -137,8 +145,8 @@ class LLMGateway:
         sleep: Callable[[float], None] = time.sleep,
         asleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     ) -> "LLMGateway":
-        """Cadena de la configuración: sin la clave del principal no se consulta a nadie; un
-        respaldo sin clave se omite con un aviso."""
+        """Cadena y caché de la configuración: sin la clave del principal no se consulta a
+        nadie; un respaldo sin clave se omite con un aviso."""
         routes: list[ModelRoute] = []
         configuration_error = None
         primary_key = settings.api_key_for(settings.provider)
@@ -167,6 +175,7 @@ class LLMGateway:
             routes,
             settings=settings,
             configuration_error=configuration_error,
+            cache=build_response_cache(settings),
             completion=completion,
             acompletion=acompletion,
             sleep=sleep,
@@ -177,6 +186,10 @@ class LLMGateway:
     def routes(self) -> tuple[ModelRoute, ...]:
         return self._routes
 
+    @property
+    def cache(self) -> ResponseCache | None:
+        return self._cache
+
     async def acomplete(
         self,
         messages: Sequence[ChatMessage],
@@ -185,9 +198,28 @@ class LLMGateway:
         max_tokens: int | None = None,
         effort: Effort | None = None,
     ) -> QueryResult | QueryError:
-        """Consulta asíncrona a través de la cadena, con reintentos y fallback."""
+        """Consulta asíncrona: caché, y si falla, la cadena con reintentos y fallback."""
         if self._configuration_error is not None:
             return self._configuration_error
+        cache = self._cache
+        if cache is None:
+            return await self._acomplete_chain(messages, system, max_tokens, effort)
+        # La caché es síncrona (Redis por red): se consulta fuera del event loop.
+        key = self._cache_key(messages, system, max_tokens, effort)
+        hit = await anyio.to_thread.run_sync(cache.lookup, key)
+        if hit is not None:
+            return hit
+        result = await self._acomplete_chain(messages, system, max_tokens, effort)
+        await anyio.to_thread.run_sync(cache.store, key, result)
+        return result
+
+    async def _acomplete_chain(
+        self,
+        messages: Sequence[ChatMessage],
+        system: str | None,
+        max_tokens: int | None,
+        effort: Effort | None,
+    ) -> QueryResult | QueryError:
         attempts = 0
         last_error: QueryError | None = None
         for index, route in enumerate(self._routes):
@@ -222,7 +254,13 @@ class LLMGateway:
         max_tokens: int | None = None,
         effort: Effort | None = None,
     ) -> "GatewayStream":
-        """Consulta en streaming: reintentos y fallback solo hasta el primer fragmento."""
+        """Consulta en streaming: caché, y si falla, reintentos y fallback solo hasta el
+        primer fragmento."""
+        cache_key = (
+            self._cache_key(messages, system, max_tokens, effort)
+            if self._cache is not None and self._configuration_error is None
+            else None
+        )
         return GatewayStream(
             self,
             lambda route: {
@@ -230,6 +268,24 @@ class LLMGateway:
                 "stream": True,
                 "stream_options": {"include_usage": True},
             },
+            cache_key=cache_key,
+        )
+
+    def _cache_key(
+        self,
+        messages: Sequence[ChatMessage],
+        system: str | None,
+        max_tokens: int | None,
+        effort: Effort | None,
+    ) -> str:
+        assert self._cache is not None
+        # Parámetros efectivos: pedir el valor por defecto da la misma clave que no pedirlo.
+        return self._cache.key(
+            chain=[route.litellm_model for route in self._routes],
+            system=system,
+            messages=messages,
+            max_tokens=max_tokens or self._settings.max_tokens,
+            effort=effort or self._settings.effort,
         )
 
     def _on_failure(
@@ -426,10 +482,15 @@ class GatewayStream:
     """
 
     def __init__(
-        self, gateway: LLMGateway, build_request: Callable[[ModelRoute], dict[str, Any]]
+        self,
+        gateway: LLMGateway,
+        build_request: Callable[[ModelRoute], dict[str, Any]],
+        *,
+        cache_key: str | None = None,
     ) -> None:
         self._gateway = gateway
         self._build_request = build_request
+        self._cache_key = cache_key
         self._result: QueryResult | QueryError | None = None
         self._started = False
 
@@ -445,6 +506,14 @@ class GatewayStream:
         if gateway._configuration_error is not None:
             self._result = gateway._configuration_error
             return
+        cache = gateway.cache
+        if cache is not None and self._cache_key is not None:
+            hit = cache.lookup(self._cache_key)
+            if hit is not None:
+                # Mismo comportamiento visual que un stream real: palabra a palabra.
+                yield from _WORDS.findall(hit.content)
+                self._result = hit
+                return
 
         attempts = 0
         last_error: QueryError | None = None
@@ -494,8 +563,13 @@ class GatewayStream:
                     fallback_used=index > 0,
                     attempts=attempts,
                 )
+                if cache is not None and self._cache_key is not None:
+                    cache.store(self._cache_key, self._result)
                 return
         self._result = gateway._exhausted(last_error)
+
+
+_WORDS = re.compile(r"\S+\s*|\s+")
 
 
 def _read_until_text(chunks: Iterator[Any], state: _StreamState) -> str:

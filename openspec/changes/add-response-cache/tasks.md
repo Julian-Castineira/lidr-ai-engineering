@@ -45,7 +45,7 @@
 
 ## 5. Integración en la pasarela
 
-- [ ] 5.1 Escribir tests de `LLMGateway` con caché y `FakeLiteLLM`, y verificar rojo:
+- [x] 5.1 Escribir tests de `LLMGateway` con caché y `FakeLiteLLM`, y verificar rojo:
   - `acomplete` dos veces: una sola llamada al proveedor y segundo resultado con `cache_hit`;
   - respuesta `length`: dos llamadas;
   - respuesta del respaldo: el principal se intenta las dos veces;
@@ -55,7 +55,7 @@
   - `stream` con acierto: varios fragmentos, sin llamada y `cache_hit`;
   - `stream` sin acierto: guarda al terminar, y un `acomplete` posterior acierta;
   - registro en DEBUG sin el texto de los mensajes ni de la respuesta.
-- [ ] 5.2 Integrar la caché en `LLMGateway.__init__`/`from_settings`, `acomplete` (con `anyio.to_thread.run_sync`) y `GatewayStream` (D1, D5, D6). Verificar que pasan los tests de 5.1 y todos los de la pasarela.
+- [x] 5.2 Integrar la caché en `LLMGateway.__init__`/`from_settings`, `acomplete` (con `anyio.to_thread.run_sync`) y `GatewayStream` (D1, D5, D6). Verificar que pasan los tests de 5.1 y todos los de la pasarela.
 
 ## 6. Endpoint y chat
 
