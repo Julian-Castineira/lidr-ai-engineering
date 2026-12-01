@@ -62,6 +62,7 @@ def test_successful_estimation(settings: Settings) -> None:
     assert body["model"] == "claude-haiku-5-5"
     assert body["provider"] == "anthropic"
     assert body["fallback_used"] is False
+    assert body["cache_hit"] is False
     assert body["usage"] == {"input_tokens": 4_000, "output_tokens": 1_000, "total_tokens": 5_000}
     assert body["finish_reason"] == "stop"
     assert body["latency_ms"] >= 0
@@ -282,6 +283,7 @@ def test_success_is_logged_without_transcription(
         "provider=anthropic",
         "model=claude-haiku-5-5",
         "fallback_used=False",
+        "cache_hit=False",
         "attempts=1",
         "input_tokens=4000",
         "output_tokens=1000",
@@ -321,3 +323,34 @@ def test_rates_from_settings_reach_the_prompt(settings: Settings) -> None:
     post(build_client(custom, fake))
 
     assert "- QA: 40,00 EUR/h" in fake.calls[0]["messages"][0]["content"]
+
+
+def test_repeated_estimation_is_served_from_cache(settings: Settings) -> None:
+    fake = primary_only(make_model_response(ESTIMATION, input_tokens=4_000, output_tokens=1_000))
+    client = build_client(settings, fake)
+
+    first = post(client)
+    second = post(client)
+
+    assert (first["status"], second["status"]) == (200, 200)
+    first_body, second_body = first["body"], second["body"]
+    assert isinstance(first_body, dict)
+    assert isinstance(second_body, dict)
+    assert first_body["cache_hit"] is False
+    assert second_body["cache_hit"] is True
+    assert second_body["estimation"] == ESTIMATION
+    assert second_body["cost_usd"] == 0
+    assert second_body["usage"]["total_tokens"] == 5_000
+    assert len(fake.calls) == 1
+
+
+def test_cache_can_be_disabled(settings: Settings) -> None:
+    disabled = settings.model_copy(update={"cache_enabled": False})
+    fake = primary_only(make_model_response(ESTIMATION), make_model_response(ESTIMATION))
+    client = build_client(disabled, fake)
+
+    post(client)
+    second = post(client)
+
+    assert second["body"]["cache_hit"] is False  # type: ignore[index]
+    assert len(fake.calls) == 2

@@ -99,6 +99,7 @@ async def create_estimation(
         model=result.model,
         provider=result.provider,
         fallback_used=result.fallback_used,
+        cache_hit=result.cache_hit,
         usage=TokenUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens),
         finish_reason=outcome.finish_reason,
         latency_ms=result.latency_ms,

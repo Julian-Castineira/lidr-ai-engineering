@@ -59,10 +59,10 @@
 
 ## 6. Endpoint y chat
 
-- [ ] 6.1 Escribir tests y verificar rojo:
+- [x] 6.1 Escribir tests y verificar rojo:
   - **Endpoint:** primera estimación con `cache_hit` falso; segunda idéntica con `cache_hit` verdadero, `cost_usd` 0 y sin llamada; `estimation_completed` incluye `cache_hit`; `/openapi.json` incluye `cache_hit`.
   - **Chat:** «Nueva estimación» y la misma transcripción muestran la respuesta sin llamada y el panel indica que salió de la caché; el registro del turno incluye `cache_hit`.
-- [ ] 6.2 Añadir `cache_hit` a `EstimationResponse` y al router, a `estimate`/`log_chat_turn` y a la barra lateral de `streamlit_app.py`. Verificar:
+- [x] 6.2 Añadir `cache_hit` a `EstimationResponse` y al router, a `estimate`/`log_chat_turn` y a la barra lateral de `streamlit_app.py`. Verificar:
   - que pasan los tests de 6.1 y los existentes del endpoint, la app y el chat;
   - que `mypy app experiments streamlit_app.py` pasa.
 

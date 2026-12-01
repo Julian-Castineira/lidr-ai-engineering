@@ -70,7 +70,7 @@ def test_openapi_and_docs(use_settings: Callable[[Callable[[], Settings]], None]
     )
     assert {"200", "422", "502", "503", "504"} <= set(operation["responses"])
     response_schema = schema["components"]["schemas"]["EstimationResponse"]
-    assert "fallback_used" in response_schema["properties"]
+    assert {"fallback_used", "cache_hit"} <= set(response_schema["properties"])
 
 
 def test_startup_fails_without_api_key(

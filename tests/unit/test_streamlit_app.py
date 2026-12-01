@@ -258,3 +258,25 @@ def test_html_in_messages_is_not_interpreted(use_app: UseApp) -> None:
     assert blocks
     assert all(not block.proto.allow_html for block in blocks)
     assert "<script>" in messages(app)[1][1]  # se muestra como texto, no como HTML
+
+
+def test_repeated_transcription_is_served_from_cache(use_app: UseApp) -> None:
+    app, fake = use_app({PRIMARY: [streamed(ESTIMATION)]})
+    send(app, TRANSCRIPTION)
+    app.sidebar.button[0].click().run()  # Nueva estimación
+
+    send(app, TRANSCRIPTION)
+
+    assert fake.models_called() == [PRIMARY]
+    assert messages(app) == [("user", TRANSCRIPTION), ("assistant", ESTIMATION)]
+    assert "caché" in sidebar_text(app)
+    metrics = {metric.label: metric.value for metric in app.sidebar.metric}
+    assert metrics["Coste"] == "0.0000 USD"
+
+
+def test_fresh_answer_does_not_claim_cache(use_app: UseApp) -> None:
+    app, _ = use_app({PRIMARY: [streamed(ESTIMATION)]})
+
+    send(app, TRANSCRIPTION)
+
+    assert "caché" not in sidebar_text(app)

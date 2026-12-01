@@ -42,9 +42,19 @@ def test_completed_turn_is_logged_with_metrics(caplog: pytest.LogCaptureFixture)
         "finish_reason=stop",
         "prompt_version=v2",
         "turn=2",
+        "provider=anthropic",
+        "fallback_used=False",
+        "cache_hit=False",
     ):
         assert expected in message
     assert SECRET_TEXT not in caplog.text
+
+
+def test_cache_hit_turn_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="app.services.estimation_service"):
+        log_chat_turn(make_result(cache_hit=True, attempts=0), prompt_version="v2", turn=1)
+
+    assert "cache_hit=True" in caplog.records[-1].getMessage()
 
 
 def test_failed_turn_is_logged_with_category(caplog: pytest.LogCaptureFixture) -> None:

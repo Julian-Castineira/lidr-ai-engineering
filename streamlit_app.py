@@ -114,6 +114,8 @@ with st.sidebar:
                 "Respondió el proveedor de respaldo: el principal falló "
                 f"({last.attempts} intentos en total)."
             )
+        if last.cache_hit:
+            st.caption("Respuesta servida desde la caché: no se ha llamado al proveedor.")
         st.markdown(f"**Motivo de finalización:** `{to_finish_reason(last.stop_reason)}`")
         inputs, outputs = st.columns(2)
         inputs.metric("Tokens de entrada", thousands(last.input_tokens))

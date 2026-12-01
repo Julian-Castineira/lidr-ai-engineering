@@ -88,12 +88,13 @@ async def estimate(
 
     finish_reason = to_finish_reason(result.stop_reason)
     logger.info(
-        "estimation_completed provider=%s model=%s fallback_used=%s attempts=%d "
+        "estimation_completed provider=%s model=%s fallback_used=%s cache_hit=%s attempts=%d "
         "input_tokens=%d output_tokens=%d latency_ms=%.0f cost_usd=%s finish_reason=%s "
         "stop_reason=%s prompt_version=%s",
         result.provider,
         result.model,
         result.fallback_used,
+        result.cache_hit,
         result.attempts,
         result.input_tokens,
         result.output_tokens,
@@ -261,9 +262,13 @@ def log_chat_turn(result: QueryResult | QueryError, *, prompt_version: str, turn
         )
         return
     logger.info(
-        "estimation_chat_completed model=%s input_tokens=%d output_tokens=%d latency_ms=%.0f "
-        "cost_usd=%s finish_reason=%s stop_reason=%s prompt_version=%s turn=%d",
+        "estimation_chat_completed provider=%s model=%s fallback_used=%s cache_hit=%s "
+        "input_tokens=%d output_tokens=%d latency_ms=%.0f cost_usd=%s finish_reason=%s "
+        "stop_reason=%s prompt_version=%s turn=%d",
+        result.provider,
         result.model,
+        result.fallback_used,
+        result.cache_hit,
         result.input_tokens,
         result.output_tokens,
         result.latency_ms,

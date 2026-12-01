@@ -57,6 +57,10 @@ class EstimationResponse(BaseModel):
         default=False,
         description="Verdadero si el proveedor principal falló y respondió un respaldo.",
     )
+    cache_hit: bool = Field(
+        default=False,
+        description="Verdadero si la estimación salió de la caché sin llamar al LLM (coste 0).",
+    )
     usage: TokenUsage
     finish_reason: FinishReason = Field(
         description="stop: terminó de forma natural; length: truncada por max_tokens."
