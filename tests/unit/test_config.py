@@ -36,6 +36,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "ESTIMATION_MAX_TRANSCRIPTION_CHARS",
         "CHAT_MAX_TURNS",
         "CHAT_MAX_FOLLOWUP_CHARS",
+        "GEMINI_API_KEY",
+        "LLM_FALLBACK_MODELS",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -172,6 +174,9 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("ESTIMATION_MAX_TRANSCRIPTION_CHARS", "49"),
         ("CHAT_MAX_TURNS", "0"),
         ("CHAT_MAX_FOLLOWUP_CHARS", "0"),
+        ("LLM_FALLBACK_MODELS", "gpt-4o"),
+        ("LLM_FALLBACK_MODELS", "openai/gpt-4o"),
+        ("LLM_FALLBACK_MODELS", "gemini/"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -199,3 +204,50 @@ def test_chat_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch)
 
     assert settings.chat_max_turns == 3
     assert settings.chat_max_followup_chars == 500
+
+
+def test_provider_accepts_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+    assert make_settings().provider == "gemini"
+
+
+def test_gemini_key_is_optional_and_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make_settings().gemini_api_key is None
+
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    settings = make_settings()
+
+    assert settings.gemini_api_key is not None
+    assert settings.gemini_api_key.get_secret_value() == FAKE_KEY
+    assert FAKE_KEY not in repr(settings)
+
+
+def test_fallback_models_default() -> None:
+    assert make_settings().fallback_models == ["gemini/gemini-3.5-flash-lite"]
+
+
+def test_fallback_models_are_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "LLM_FALLBACK_MODELS", " gemini/gemini-3.5-flash-lite , anthropic/claude-haiku-4-5-20251001"
+    )
+
+    assert make_settings().fallback_models == [
+        "gemini/gemini-3.5-flash-lite",
+        "anthropic/claude-haiku-4-5-20251001",
+    ]
+
+
+def test_none_disables_the_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "none")
+
+    assert make_settings().fallback_models == []
+
+
+def test_empty_fallback_models_use_the_default(tmp_path: Path) -> None:
+    # Como el resto de variables: vacía en .env equivale a no definida.
+    env_file = tmp_path / ".env"
+    env_file.write_text("LLM_FALLBACK_MODELS=\n", encoding="utf-8")
+
+    settings = Settings(_env_file=env_file)  # type: ignore[call-arg]
+    assert settings.fallback_models == ["gemini/gemini-3.5-flash-lite"]

@@ -7,7 +7,7 @@ Acceso multiproveedor al LLM para la aplicación: una interfaz única sobre una 
 ## ADDED Requirements
 
 ### Requirement: Cadena de modelos configurada
-El sistema SHALL formar la cadena de modelos con el modelo principal (`LLM_PROVIDER` y `LLM_MODEL`) seguido de los respaldos de `LLM_FALLBACK_MODELS`, en ese orden. Cada respaldo se indica como `proveedor/modelo` y los proveedores admitidos son `anthropic` y `gemini`.
+El sistema SHALL formar la cadena de modelos con el modelo principal (`LLM_PROVIDER` y `LLM_MODEL`) seguido de los respaldos de `LLM_FALLBACK_MODELS`, en ese orden. El valor `none` desactiva los respaldos. Cada respaldo se indica como `proveedor/modelo` y los proveedores admitidos son `anthropic` y `gemini`.
 
 #### Scenario: Cadena por defecto
 - **GIVEN** un entorno con `ANTHROPIC_API_KEY` y `GEMINI_API_KEY` y sin `LLM_PROVIDER`, `LLM_MODEL` ni `LLM_FALLBACK_MODELS`
@@ -15,9 +15,14 @@ El sistema SHALL formar la cadena de modelos con el modelo principal (`LLM_PROVI
 - **THEN** la cadena es `anthropic/claude-haiku-5-5` seguido de `gemini/gemini-3.5-flash-lite`
 
 #### Scenario: Sin respaldos
-- **GIVEN** `LLM_FALLBACK_MODELS` definida como cadena vacía
+- **GIVEN** `LLM_FALLBACK_MODELS` con el valor `none`
 - **WHEN** se carga la configuración
 - **THEN** la cadena contiene solo el modelo principal
+
+#### Scenario: Variable vacía
+- **GIVEN** `LLM_FALLBACK_MODELS` definida sin valor, como en `.env.example`
+- **WHEN** se carga la configuración
+- **THEN** se usa la cadena por defecto, igual que con el resto de variables vacías
 
 #### Scenario: Respaldo con formato o proveedor inválido
 - **WHEN** `LLM_FALLBACK_MODELS` contiene `gpt-4o` (sin proveedor) u `openai/gpt-4o`

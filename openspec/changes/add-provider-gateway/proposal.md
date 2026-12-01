@@ -97,7 +97,7 @@ Objetivo: que un fallo transitorio del proveedor principal no se traduzca en un 
   - La calidad de las estimaciones de Gemini se revisa a mano con la transcripción de prueba. No se compara de forma sistemática con Haiku.
 - **Riesgos**:
   - Cadena de suministro (dependencia grande y de publicación muy frecuente): versión fija con hashes y revisión antes de cada actualización.
-  - Datos enviados a un segundo proveedor (RGPD): con fallback, la transcripción viaja a Google. Queda documentado y se puede desactivar dejando `LLM_FALLBACK_MODELS` vacío.
+  - Datos enviados a un segundo proveedor (RGPD): con fallback, la transcripción viaja a Google. Queda documentado y se puede desactivar con `LLM_FALLBACK_MODELS=none`.
   - Respuestas distintas entre proveedores: mismo system prompt y mismo formato exigido; el campo `provider` permite saber quién respondió.
   - Coste del respaldo: se registra el coste de cada llamada.
-- **Rollback**: el cambio vive en la rama `sesion-03`. Con `LLM_FALLBACK_MODELS` vacío el comportamiento es de un solo proveedor. Para revertirlo del todo se revierten los commits; `llm_service.py` sigue intacto.
+- **Rollback**: el cambio vive en la rama `sesion-03`. Con `LLM_FALLBACK_MODELS=none` el comportamiento es de un solo proveedor. Para revertirlo del todo se revierten los commits; `llm_service.py` sigue intacto.

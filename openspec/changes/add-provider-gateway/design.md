@@ -58,6 +58,7 @@ Ver `proposal.md` (Why). Estado de partida y hechos verificados en el spike del 
   - El principal es `LLM_PROVIDER` (ahora `anthropic | gemini`) + `LLM_MODEL`.
   - Los respaldos salen de `LLM_FALLBACK_MODELS`, una lista separada por comas de `proveedor/modelo`, con un validador que rechaza un formato o un proveedor desconocido nombrando la variable.
   - Por defecto, `gemini/gemini-3.5-flash-lite`.
+  - El valor `none` desactiva los respaldos. No sirve dejarla vacía, porque el proyecto usa `env_ignore_empty=True` y una variable vacía cuenta como ausente: daría la cadena por defecto. Se parsea con `NoDecode` y un validador propio en lugar de JSON.
 - **Claves:**
   - `ANTHROPIC_API_KEY` y la nueva `GEMINI_API_KEY`, ambas `SecretStr | None` sin prefijo.
   - Se pasan como `api_key=` en cada llamada, porque pydantic-settings no las pone en `os.environ`.
@@ -159,7 +160,7 @@ Ver `proposal.md` (Why). Estado de partida y hechos verificados en el spike del 
 
 - [Versión de API `2023-06-01` impuesta por LiteLLM] → Verificado que Haiku 5.5 funciona. La app no envía muestreo. Si Anthropic retirase esa versión, sería un bloqueo que no podemos resolver por configuración; el test `live` lo detectaría.
 - [La API interna de LiteLLM cambia con mucha frecuencia] → Versión exacta en `pyproject.toml` y hashes en `uv.lock`. Tests unitarios con objetos reales de LiteLLM, de modo que una actualización que rompa la conversión falla en CI.
-- [Transcripciones enviadas a Google en el fallback] → Documentado; se desactiva con `LLM_FALLBACK_MODELS=` vacío.
+- [Transcripciones enviadas a Google en el fallback] → Documentado; se desactiva con `LLM_FALLBACK_MODELS=none`.
 - [El backoff alarga la latencia antes de rotar: hasta 0,5 + 1 s más los timeouts] → Acotado por `LLM_MAX_RETRIES` y `LLM_TIMEOUT_S`. Los 5xx rotan sin espera.
 - [Peso de dependencias: unos 60 paquetes y ~47 MB] → Aceptado para usar la herramienta del curso; solo es una dependencia de runtime.
 - [Gemini puede responder con otro estilo o calidad] → Mismo system prompt y formato. `provider` y `model` en la respuesta; revisión manual con la transcripción de prueba.
@@ -169,7 +170,7 @@ Ver `proposal.md` (Why). Estado de partida y hechos verificados en el spike del 
 1. `uv sync` instala LiteLLM.
 2. Añadir `GEMINI_API_KEY` a `.env`. Sin ella, el servicio arranca solo con Anthropic y lo avisa.
 3. No hay cambios incompatibles en la API: `fallback_used` es un campo nuevo y `all_providers_failed` solo aparece con respaldos configurados.
-4. Rollback por configuración con `LLM_FALLBACK_MODELS=`; rollback completo revirtiendo los commits.
+4. Rollback por configuración con `LLM_FALLBACK_MODELS=none`; rollback completo revirtiendo los commits.
 
 ## Open Questions
 

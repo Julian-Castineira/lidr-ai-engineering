@@ -11,15 +11,15 @@
 
 ## 2. Configuración
 
-- [ ] 2.1 Escribir tests de `Settings` y verificar rojo:
+- [x] 2.1 Escribir tests de `Settings` y verificar rojo:
   - `LLM_PROVIDER` admite `anthropic` y `gemini` y rechaza `openai` nombrando la variable;
   - `GEMINI_API_KEY` opcional, sin prefijo y enmascarada;
   - `LLM_FALLBACK_MODELS` por defecto `["gemini/gemini-3.5-flash-lite"]`;
   - lista separada por comas, con espacios recortados;
-  - cadena vacía da una lista vacía;
+  - `none` da una lista vacía y una variable vacía da la cadena por defecto;
   - `gpt-4o` y `openai/gpt-4o` se rechazan nombrando `LLM_FALLBACK_MODELS`.
-- [ ] 2.2 Ampliar `app/config.py` (D3) y verificar que pasan los tests de 2.1 y los existentes.
-- [ ] 2.3 Documentar `GEMINI_API_KEY` y `LLM_FALLBACK_MODELS` en `.env.example`, con la nota de privacidad del fallback, y actualizar la nota de `LLM_PROVIDER`. Verificar que pasa `test_env_example_matches_settings`.
+- [x] 2.2 Ampliar `app/config.py` (D3) y verificar que pasan los tests de 2.1 y los existentes.
+- [x] 2.3 Documentar `GEMINI_API_KEY` y `LLM_FALLBACK_MODELS` en `.env.example`, con la nota de privacidad del fallback, y actualizar la nota de `LLM_PROVIDER`. Verificar que pasa `test_env_example_matches_settings`.
 
 ## 3. Contratos compartidos y precios
 
