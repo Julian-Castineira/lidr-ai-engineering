@@ -9,9 +9,9 @@ Repositorio **público** de entregas del Máster AI Engineering de LIDR. Es **un
 ## Estructura
 
 - La aplicación vive en una sola estructura evolutiva, no en carpetas por sesión: paquete `app/` en la raíz con `main.py` (FastAPI, `lifespan` y `/health`), `config.py`, `logging_config.py` (registro estructurado con structlog y middleware `X-Request-ID`; los módulos registran eventos con `structlog.get_logger(__name__)` y campos, nunca contenido), `routers/` (endpoints finos bajo `/api/v1`), `schemas/` (contratos HTTP), `context/` (conocimiento precargado, CAG), `prompts/` (prompts versionados `nombre.vN.md`) y la lógica en `services/` (`llm_gateway.py` es el único módulo que importa LiteLLM y es la vía del endpoint y del chat, con fallback entre proveedores; `llm_service.py` es el único que importa el SDK de Anthropic y lo usan los experimentos; `cache.py` es la caché de respuestas de la pasarela, en memoria o en Redis). Interfaz de chat en `streamlit_app.py` (raíz), que consume los servicios sin lógica de negocio propia. Scripts de experimentación en `experiments/` y tests en `tests/unit` (sin red) y `tests/live` (API real, opt-in).
-- `docs/sesiones/sesion-NN.md`: memoria de cada entrega (enunciado resumido, qué se hizo, decisiones y cómo probarlo). Es lo primero que lee el profesor.
+- `docs/sesiones/sesion-NN.md`: memoria de cada entrega (enunciado resumido, qué se hizo, decisiones y cómo probarlo, más la verificación con las cifras reales de latencia, tokens y coste y el checklist del enunciado). Es lo primero que lee el profesor.
 - `ejercicios/sesion-NN/`: solo para ejercicios independientes que no formen parte de la aplicación.
-- Stack: Python 3.11+ con uv. Comandos: `uv sync`, `uv run pytest` (excluye los tests `live`), `uv run pytest -m live` (con coste), `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app experiments streamlit_app.py`, `uv run uvicorn app.main:app --reload` (servicio, documentación en `/docs`) `uv run streamlit run streamlit_app.py` (interfaz de chat) y `docker compose up -d redis` (Redis opcional para la caché, con `CACHE_URL` en `.env`).
+- Stack: Python 3.11+ con uv. Comandos: `uv sync`, `uv run pytest` (excluye los tests `live`), `uv run pytest -m live` (con coste), `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app experiments streamlit_app.py`, `uv run uvicorn app.main:app --reload` (servicio, documentación en `/docs`), `uv run streamlit run streamlit_app.py` (interfaz de chat) y `docker compose up -d redis` (Redis opcional para la caché, con `CACHE_URL` en `.env`).
 
 ## Flujo de entrega por sesión
 
@@ -22,9 +22,17 @@ El profesor evalúa cada sesión por separado, así que este flujo no debe rompe
 3. Al entregar, tag anotado `entrega-sesion-NN` sobre el último commit entregado.
 4. Fusión en `main` en el momento de la entrega, sin esperar a la corrección, con **merge commit** (`--no-ff`); nunca squash ni rebase.
 5. Las ramas `sesion-NN` no se borran, y ni ellas ni los tags `entrega-sesion-NN` se reescriben tras la entrega. Las correcciones por feedback van en una rama nueva o en la sesión siguiente.
-6. Al cerrar cada sesión, añade su memoria en `docs/sesiones/` y su fila en el «Índice de entregas» del `README.md` (rama, PR, tag, memoria y estado). La actualización final de la fila (tag y estado «Entregada») se commitea en `sesion-NN` antes de crear el tag, para que la entrega la incluya y no haga falta un commit directo en `main`.
+6. Al cerrar cada sesión, añade su memoria en `docs/sesiones/` y su fila en el «Índice de entregas» del `README.md` (rama, PR, tag, memoria y estado). La actualización final de la fila (tag y estado «Entregada») se commitea en `sesion-NN` antes de crear el tag, para que la entrega la incluya y no haga falta un commit directo en `main`. Sube también la versión menor en `pyproject.toml` y `app/__init__.py`; un test comprueba que coinciden.
 
 Los cambios que no son de una sesión (configuración, documentación general) van en ramas `chore/<descripción>`.
+
+## Convenciones de código y tests
+
+- **LiteLLM solo se importa desde `app/services/llm_gateway.py`.** Ese módulo fija `LITELLM_MODE=PRODUCTION` y el mapa de precios local antes de importarlo. Importado en otro sitio, LiteLLM copiaría el `.env` al entorno del proceso y descargaría precios de GitHub.
+- **El coste se calcula con `app/services/pricing.py`**, con precios verificados en la documentación oficial y fechados en `PRICING_VERIFIED_ON`, nunca con la tabla de LiteLLM.
+- **Tests unitarios sin red:**
+  - el LLM se simula con `FakeLiteLLM` (`tests/conftest.py`) inyectado en `LLMGateway`;
+  - los registros se comprueban con `structlog.testing.capture_logs` sobre los campos del evento, no buscando texto con `caplog`.
 
 ## Git
 
