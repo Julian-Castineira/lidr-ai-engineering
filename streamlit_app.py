@@ -1,18 +1,15 @@
 """Interfaz de chat del estimador CAG: `uv run streamlit run streamlit_app.py`.
 
-Reutiliza los servicios de la aplicación (mismo system prompt y misma capa LLM que
-`POST /api/v1/estimate`); no llama al endpoint HTTP. La API key se lee de `.env` con la
-configuración del proyecto. Streamlit vuelve a ejecutar este script en cada interacción:
-lo que debe persistir vive en `st.session_state`.
+Reutiliza los servicios de la aplicación (mismo system prompt y misma pasarela multiproveedor,
+con fallback, que `POST /api/v1/estimate`); no llama al endpoint HTTP. Las API keys se leen de
+`.env` con la configuración del proyecto. Streamlit vuelve a ejecutar este script en cada
+interacción: lo que debe persistir vive en `st.session_state`.
 """
-
-from typing import cast
 
 import streamlit as st
 
 from app import config
 from app.context.examples import load_examples, render_example
-from app.services import llm_service
 from app.services.estimation_service import (
     PROMPT_VERSION,
     ChatInputError,
@@ -21,15 +18,16 @@ from app.services.estimation_service import (
     log_chat_turn,
     to_finish_reason,
 )
+from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ERROR_MESSAGES, ChatMessage, QueryError, QueryResult
 
 st.set_page_config(page_title="Estimador CAG", page_icon="📋")
 
 
 @st.cache_resource
-def get_client() -> llm_service.LLMClient:
-    """Un único cliente síncrono por proceso, con el timeout y los reintentos configurados."""
-    return llm_service.build_client(config.get_settings())
+def get_gateway() -> LLMGateway:
+    """Una única pasarela por proceso: la cadena de modelos de la configuración."""
+    return LLMGateway.from_settings(config.get_settings())
 
 
 def thousands(value: int) -> str:
@@ -49,11 +47,10 @@ st.caption(
     "Después puedes hacer repreguntas sobre ella."
 )
 
-api_key_missing = settings.anthropic_api_key is None
+api_key_missing = settings.api_key_for(settings.provider) is None
 if api_key_missing:
-    st.warning(
-        "Falta la variable ANTHROPIC_API_KEY. Configúrala en el fichero .env y reinicia la app."
-    )
+    variable = config.api_key_variable(settings.provider)
+    st.warning(f"Falta la variable {variable}. Configúrala en el fichero .env y reinicia la app.")
 
 for message in history:
     with st.chat_message(message["role"]):
@@ -75,12 +72,7 @@ if prompt := st.chat_input(placeholder, key="chat_input"):
             st.markdown(prompt)
         if not api_key_missing:
             with st.chat_message("assistant"):
-                text_stream = llm_service.stream_raw(
-                    cast("list[llm_service.LLMMessage]", request.messages),
-                    system=request.system,
-                    client=get_client(),
-                    settings=settings,
-                )
+                text_stream = get_gateway().stream(request.messages, system=request.system)
                 st.write_stream(text_stream)
                 # write_stream consume el stream entero; sin resultado sería un fallo interno.
                 result = text_stream.result or QueryError(
@@ -115,7 +107,13 @@ with st.sidebar:
     if last is None:
         st.caption("Aún no hay llamadas.")
     else:
+        st.markdown(f"**Proveedor:** `{last.provider}`")
         st.markdown(f"**Modelo:** `{last.model}`")
+        if last.fallback_used:
+            st.caption(
+                "Respondió el proveedor de respaldo: el principal falló "
+                f"({last.attempts} intentos en total)."
+            )
         st.markdown(f"**Motivo de finalización:** `{to_finish_reason(last.stop_reason)}`")
         inputs, outputs = st.columns(2)
         inputs.metric("Tokens de entrada", thousands(last.input_tokens))

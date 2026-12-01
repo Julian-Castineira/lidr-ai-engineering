@@ -1,24 +1,29 @@
 """Interfaz de chat (streamlit_app.py) con el LLM simulado: sin red ni API key real."""
 
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from app.config import Settings
-from app.services import llm_service
+from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ERROR_MESSAGES
 from tests.conftest import (
-    FakeClient,
-    StreamScript,
-    make_connection_error,
-    make_message,
-    make_status_error,
+    FAKE_KEY,
+    FakeLiteLLM,
+    LiteScript,
+    LiteStream,
+    make_litellm_error,
+    make_stream_chunks,
 )
 
 APP_PATH = Path(__file__).resolve().parents[2] / "streamlit_app.py"
+PRIMARY = "anthropic/claude-haiku-5-5"
+BACKUP = "gemini/gemini-3.5-flash-lite"
 TRANSCRIPTION = (
     "Cliente: queremos una landing para captar alumnos, conectada a HubSpot, y un blog "
     "para publicar noticias dos veces al mes."
@@ -26,23 +31,33 @@ TRANSCRIPTION = (
 ESTIMATION = "## Estimación: Landing con blog\n\nTabla de tareas y totales."
 REVISED = "## Estimación: Landing sin blog\n\nTabla revisada."
 
-UseApp = Callable[..., tuple[AppTest, FakeClient]]
+UseApp = Callable[..., tuple[AppTest, FakeLiteLLM]]
+
+
+def streamed(text: str, **kwargs: Any) -> list[Any]:
+    """Chunks de un stream con el texto troceado palabra a palabra."""
+    return make_stream_chunks(re.findall(r"\S+\s*|\s+", text), **kwargs)
 
 
 @pytest.fixture
 def use_app(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[UseApp]:
-    """Arranca la app con una configuración y un cliente falso con las respuestas dadas."""
+    """Arranca la app con una configuración y una pasarela sobre un LiteLLM simulado."""
+    build = LLMGateway.from_settings
 
     def start(
-        *responses: object, app_settings: Settings | None = None
-    ) -> tuple[AppTest, FakeClient]:
-        client = FakeClient(*responses)  # type: ignore[arg-type]
+        script: dict[str, list[LiteScript]] | None = None, *, app_settings: Settings | None = None
+    ) -> tuple[AppTest, FakeLiteLLM]:
+        fake = FakeLiteLLM(script or {})
         current = app_settings or settings
         monkeypatch.setattr("app.config.get_settings", lambda: current)
-        monkeypatch.setattr(llm_service, "build_client", lambda _settings: client)
+        monkeypatch.setattr(
+            LLMGateway,
+            "from_settings",
+            lambda s: build(s, completion=fake.completion, sleep=fake.sleep),
+        )
         app = AppTest.from_file(APP_PATH, default_timeout=10)
         app.run()
-        return app, client
+        return app, fake
 
     st.cache_resource.clear()
     yield start
@@ -68,18 +83,19 @@ def sidebar_text(app: AppTest) -> str:
 
 
 def test_first_estimation_is_streamed_and_kept(use_app: UseApp) -> None:
-    app, client = use_app(StreamScript(make_message(ESTIMATION)))
+    app, fake = use_app({PRIMARY: [streamed(ESTIMATION)]})
 
     send(app, TRANSCRIPTION)
 
     assert not app.exception
     assert messages(app) == [("user", TRANSCRIPTION), ("assistant", ESTIMATION)]
-    assert len(client.calls) == 1
-    assert "<transcripcion>" in client.calls[0]["messages"][0]["content"]
+    assert fake.models_called() == [PRIMARY]
+    assert fake.calls[0]["stream"] is True
+    assert "<transcripcion>" in fake.calls[0]["messages"][1]["content"]
 
 
 def test_followup_keeps_the_history(use_app: UseApp) -> None:
-    app, client = use_app(make_message(ESTIMATION), make_message(REVISED))
+    app, fake = use_app({PRIMARY: [streamed(ESTIMATION), streamed(REVISED)]})
 
     send(app, TRANSCRIPTION)
     send(app, "¿Y sin el blog?")
@@ -90,34 +106,35 @@ def test_followup_keeps_the_history(use_app: UseApp) -> None:
         ("user", "¿Y sin el blog?"),
         ("assistant", REVISED),
     ]
-    sent = client.calls[1]["messages"]
-    assert [message["role"] for message in sent] == ["user", "assistant", "user"]
+    sent = fake.calls[1]["messages"]
+    assert [message["role"] for message in sent] == ["system", "user", "assistant", "user"]
 
 
 def test_short_transcription_is_rejected_without_calling(use_app: UseApp) -> None:
-    app, client = use_app()
+    app, fake = use_app()
 
     send(app, "Demasiado corta")
 
     assert any("50 caracteres" in warning.value for warning in app.warning)
     assert messages(app) == []
-    assert client.calls == []
+    assert fake.calls == []
 
 
 def test_turn_limit_is_enforced(use_app: UseApp, settings: Settings) -> None:
     limited = settings.model_copy(update={"chat_max_turns": 1})
-    app, client = use_app(make_message(ESTIMATION), app_settings=limited)
+    app, fake = use_app({PRIMARY: [streamed(ESTIMATION)]}, app_settings=limited)
 
     send(app, TRANSCRIPTION)
     send(app, "¿Y sin el blog?")
 
     assert any("nueva estimación" in warning.value for warning in app.warning)
-    assert len(client.calls) == 1
+    assert len(fake.calls) == 1
     assert len(messages(app)) == 2
 
 
-def test_provider_error_shows_generic_message(use_app: UseApp) -> None:
-    app, _ = use_app(make_status_error(429, "detalle interno del proveedor"))
+def test_provider_error_shows_generic_message(use_app: UseApp, settings: Settings) -> None:
+    single = settings.model_copy(update={"fallback_models": [], "max_retries": 0})
+    app, _ = use_app({PRIMARY: [make_litellm_error("429")]}, app_settings=single)
 
     send(app, TRANSCRIPTION)
 
@@ -127,14 +144,13 @@ def test_provider_error_shows_generic_message(use_app: UseApp) -> None:
 
 
 def test_failure_mid_stream_does_not_store_the_turn(use_app: UseApp) -> None:
-    script = StreamScript(
-        make_message(ESTIMATION), chunks=["## Estim"], error=make_connection_error()
-    )
-    app, _ = use_app(script)
+    partial = LiteStream(streamed("## Estim")[:1], error=make_litellm_error("connection"))
+    app, fake = use_app({PRIMARY: [partial], BACKUP: [streamed(ESTIMATION)]})
 
     send(app, TRANSCRIPTION)
 
     assert [error.value for error in app.error] == [ERROR_MESSAGES["connection"]]
+    assert fake.models_called() == [PRIMARY]  # tras el primer fragmento no hay fallback
     app.run()  # siguiente interacción: el texto parcial ya no se pinta
     assert messages(app) == []
 
@@ -151,8 +167,7 @@ def test_sidebar_before_any_call(use_app: UseApp) -> None:
 
 
 def test_sidebar_shows_metrics_of_the_last_call(use_app: UseApp) -> None:
-    message = make_message(ESTIMATION, input_tokens=4_000, output_tokens=1_500)
-    app, _ = use_app(message)
+    app, _ = use_app({PRIMARY: [streamed(ESTIMATION, input_tokens=4_000, output_tokens=1_500)]})
 
     send(app, TRANSCRIPTION)
 
@@ -162,13 +177,33 @@ def test_sidebar_shows_metrics_of_the_last_call(use_app: UseApp) -> None:
     assert metrics["Coste"].endswith("USD")
     assert metrics["Latencia"].endswith(" s")
     text = sidebar_text(app)
+    assert "anthropic" in text
     assert "claude-haiku-5-5" in text
     assert "stop" in text
+    assert "respaldo" not in text
     assert "Aún no hay llamadas" not in text
 
 
+def test_sidebar_shows_the_backup_provider(use_app: UseApp) -> None:
+    app, fake = use_app(
+        {
+            PRIMARY: [make_litellm_error("529")],
+            BACKUP: [streamed(ESTIMATION, model="gemini-3.5-flash-lite")],
+        }
+    )
+
+    send(app, TRANSCRIPTION)
+
+    assert fake.models_called() == [PRIMARY, BACKUP]
+    assert messages(app)[1] == ("assistant", ESTIMATION)
+    text = sidebar_text(app)
+    assert "gemini" in text
+    assert "gemini-3.5-flash-lite" in text
+    assert "respaldo" in text
+
+
 def test_truncated_response_is_flagged(use_app: UseApp) -> None:
-    app, _ = use_app(make_message(ESTIMATION, stop_reason="max_tokens"))
+    app, _ = use_app({PRIMARY: [streamed(ESTIMATION, finish_reason="length")]})
 
     send(app, TRANSCRIPTION)
 
@@ -177,7 +212,7 @@ def test_truncated_response_is_flagged(use_app: UseApp) -> None:
 
 
 def test_new_estimation_clears_history_and_metrics(use_app: UseApp) -> None:
-    app, _ = use_app(make_message(ESTIMATION))
+    app, _ = use_app({PRIMARY: [streamed(ESTIMATION)]})
     send(app, TRANSCRIPTION)
 
     app.sidebar.button[0].click().run()
@@ -189,18 +224,33 @@ def test_new_estimation_clears_history_and_metrics(use_app: UseApp) -> None:
 def test_missing_api_key_warns_and_does_not_call(
     use_app: UseApp, settings_without_key: Settings
 ) -> None:
-    app, client = use_app(app_settings=settings_without_key)
+    app, fake = use_app(app_settings=settings_without_key)
 
     assert any("ANTHROPIC_API_KEY" in warning.value for warning in app.warning)
     send(app, TRANSCRIPTION)
 
-    assert client.calls == []
+    assert fake.calls == []
     assert all(role != "assistant" for role, _ in messages(app))
+
+
+def test_missing_key_of_a_gemini_primary(use_app: UseApp) -> None:
+    gemini_primary = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        ANTHROPIC_API_KEY=FAKE_KEY,
+        LLM_PROVIDER="gemini",
+        LLM_MODEL="gemini-3.5-flash-lite",
+    )
+    app, fake = use_app(app_settings=gemini_primary)
+
+    assert any("GEMINI_API_KEY" in warning.value for warning in app.warning)
+    send(app, TRANSCRIPTION)
+
+    assert fake.calls == []
 
 
 def test_html_in_messages_is_not_interpreted(use_app: UseApp) -> None:
     answer = "## Estimación\n\n<script>alert('x')</script>"
-    app, _ = use_app(make_message(answer))
+    app, _ = use_app({PRIMARY: [streamed(answer)]})
 
     send(app, TRANSCRIPTION)
 

@@ -1,7 +1,7 @@
-"""Acceso a Claude mediante la Messages API de Anthropic.
+"""Acceso nativo a Claude mediante la Messages API de Anthropic (API 2026-10-21).
 
-Único módulo de la aplicación que depende del SDK de Anthropic: el resto consume
-`QueryResult` / `QueryError`.
+Único módulo de la aplicación que depende del SDK de Anthropic: lo usan los experimentos de la
+Sesión 1. El endpoint y el chat usan la pasarela multiproveedor (`llm_gateway.py`).
 """
 
 import logging
@@ -17,11 +17,6 @@ from app.services.pricing import calculate_cost, load_pricing
 from app.services.schemas import ErrorType, QueryError, QueryResult
 
 logger = logging.getLogger(__name__)
-
-# Tipos del SDK para el resto de capas, que no lo importan.
-AsyncLLMClient = anthropic.AsyncAnthropic
-LLMClient = anthropic.Anthropic
-LLMMessage = MessageParam
 
 
 def _api_key(settings: Settings) -> str | None:

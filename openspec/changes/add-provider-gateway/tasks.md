@@ -88,13 +88,13 @@
 
 ## 7. Migración del chat
 
-- [ ] 7.1 Adaptar los tests de `AppTest` a la pasarela (sustituyendo `get_gateway` o la construcción de `LLMGateway` por funciones falsas) y añadir:
+- [x] 7.1 Adaptar los tests de `AppTest` a la pasarela (sustituyendo `get_gateway` o la construcción de `LLMGateway` por funciones falsas) y añadir:
   - la barra lateral muestra el proveedor;
   - respuesta servida por Gemini: proveedor `gemini` e indicación de respaldo;
   - aviso de clave ausente según el proveedor principal.
 
   Verificar rojo.
-- [ ] 7.2 Migrar `streamlit_app.py` a `get_gateway().stream(...)` y mostrar el proveedor y el uso de respaldo. Verificar que pasan los tests de 7.1 y los existentes de la app, y que `mypy app experiments streamlit_app.py` pasa.
+- [x] 7.2 Migrar `streamlit_app.py` a `get_gateway().stream(...)` y mostrar el proveedor y el uso de respaldo. Verificar que pasan los tests de 7.1 y los existentes de la app, y que `mypy app experiments streamlit_app.py` pasa.
 
 ## 8. Tests live
 
