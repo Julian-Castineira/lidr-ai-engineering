@@ -83,11 +83,6 @@ class Settings(BaseSettings):
         pattern=r"^v[1-9][0-9]*$",
         validation_alias="ESTIMATION_PROMPT_VERSION",
     )
-    # Límites del chat (streamlit_app.py): cada repregunta reenvía el historial completo.
-    chat_max_turns: int = Field(default=6, ge=1, validation_alias="CHAT_MAX_TURNS")
-    chat_max_followup_chars: int = Field(
-        default=2_000, ge=1, validation_alias="CHAT_MAX_FOLLOWUP_CHARS"
-    )
     # Cliente HTTP de la interfaz (streamlit_app.py): URL del servicio y plazo total de cada
     # estimación, que el cliente mide mientras lee el stream (el ping SSE renueva las lecturas).
     estimation_api_url: str = Field(

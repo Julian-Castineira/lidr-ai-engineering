@@ -35,8 +35,6 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "ESTIMATION_HOURLY_RATES",
         "ESTIMATION_MAX_TRANSCRIPTION_CHARS",
         "ESTIMATION_PROMPT_VERSION",
-        "CHAT_MAX_TURNS",
-        "CHAT_MAX_FOLLOWUP_CHARS",
         "GEMINI_API_KEY",
         "LLM_FALLBACK_MODELS",
         "CACHE_ENABLED",
@@ -180,8 +178,6 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("ESTIMATION_HOURLY_RATES", '{"desarrollo": -10}'),
         ("ESTIMATION_HOURLY_RATES", "{}"),
         ("ESTIMATION_MAX_TRANSCRIPTION_CHARS", "49"),
-        ("CHAT_MAX_TURNS", "0"),
-        ("CHAT_MAX_FOLLOWUP_CHARS", "0"),
         ("LLM_FALLBACK_MODELS", "gpt-4o"),
         ("LLM_FALLBACK_MODELS", "openai/gpt-4o"),
         ("LLM_FALLBACK_MODELS", "gemini/"),
@@ -206,22 +202,6 @@ def test_invalid_app_values_name_the_variable(
 
     # El error nombra la variable de entorno tal como se escribe en .env.
     assert variable in str(exc_info.value)
-
-
-def test_chat_defaults() -> None:
-    settings = make_settings()
-
-    assert settings.chat_max_turns == 6
-    assert settings.chat_max_followup_chars == 2_000
-
-
-def test_chat_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CHAT_MAX_TURNS", "3")
-    monkeypatch.setenv("CHAT_MAX_FOLLOWUP_CHARS", "500")
-    settings = make_settings()
-
-    assert settings.chat_max_turns == 3
-    assert settings.chat_max_followup_chars == 500
 
 
 def test_provider_accepts_gemini(monkeypatch: pytest.MonkeyPatch) -> None:

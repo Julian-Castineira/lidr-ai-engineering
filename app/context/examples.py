@@ -207,27 +207,6 @@ def example_view(example: EstimationExample, rates: Mapping[str, Decimal]) -> Ex
     )
 
 
-def render_example(example: EstimationExample, rates: Mapping[str, Decimal]) -> str:
-    """Estimación del ejemplo en Markdown, con costes y totales calculados aquí."""
-    view = example_view(example, rates)
-    return "\n".join(
-        [
-            f"**Resumen de la reunión:** {view.meeting_summary}",
-            "",
-            f"## Estimación: {view.title}",
-            "",
-            "| Tarea | Rol | Horas | Coste (EUR) |",
-            "|---|---|---|---|",
-            *(f"| {row.name} | {row.role} | {row.hours} | {row.cost} |" for row in view.rows),
-            "",
-            f"**Total de horas:** {view.total_hours}",
-            f"**Coste total:** {view.total_cost} EUR",
-            f"**Equipo recomendado:** {view.team}",
-            f"**Duración:** {view.duration_weeks} semanas",
-        ]
-    )
-
-
 def load_examples(
     rates: Mapping[str, Decimal],
     examples: Sequence[EstimationExample] = ESTIMATION_EXAMPLES,

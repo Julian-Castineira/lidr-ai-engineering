@@ -59,8 +59,8 @@
 
 ## 5. Eliminación del chat y de los prompts v1/v2
 
-- [ ] 5.1 Eliminar `tests/unit/test_chat_request.py`, `tests/unit/test_chat_logging.py` y `tests/unit/test_estimation_prompt.py`. Quitar de `tests/unit/test_examples.py` los tests de `render_example` y de su equivalencia con `example_view`, conservando los de `example_view`. Quitar de `tests/unit/test_config.py` los casos de `CHAT_*`.
-- [ ] 5.2 Eliminar del código (decisión 7):
+- [x] 5.1 Eliminar `tests/unit/test_chat_request.py`, `tests/unit/test_chat_logging.py` y `tests/unit/test_estimation_prompt.py`. Quitar de `tests/unit/test_examples.py` los tests de `render_example` y de su equivalencia con `example_view`, conservando los de `example_view`. Quitar de `tests/unit/test_config.py` los casos de `CHAT_*`.
+- [x] 5.2 Eliminar del código (decisión 7):
   - del servicio: `CHAT_PROMPT_VERSION`, `EstimationPrompt`, `ChatRequest`, `ChatInputError`, `build_system_prompt`, `build_estimation_prompt`, `build_chat_request`, `log_chat_turn` y sus auxiliares;
   - `render_example`;
   - `chat_max_turns` y `chat_max_followup_chars` de `Settings` y `.env.example`;

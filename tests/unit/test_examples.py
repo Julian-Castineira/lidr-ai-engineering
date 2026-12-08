@@ -12,7 +12,6 @@ from app.context.examples import (
     example_view,
     format_eur,
     load_examples,
-    render_example,
 )
 
 RATES = {"desarrollo": Decimal("62.50"), "diseño": Decimal("50.00")}
@@ -51,37 +50,21 @@ def test_load_examples_returns_catalog_with_default_rates() -> None:
     assert load_examples(DEFAULT_HOURLY_RATES) == ESTIMATION_EXAMPLES
 
 
-def test_render_computes_costs_and_totals() -> None:
-    rendered = render_example(two_task_example(), RATES)
-
-    assert "| Maquetación | desarrollo | 10 | 625,00 |" in rendered
-    assert "| Diseño visual | diseño | 4 | 200,00 |" in rendered
-    assert "**Total de horas:** 14" in rendered
-    assert "**Coste total:** 825,00 EUR" in rendered
-    assert "**Duración:** 2 semanas" in rendered
-    assert "1 desarrollador, 1 diseñador" in rendered
-
-
-def test_render_rounds_half_up_and_formats_thousands() -> None:
+def test_costs_round_half_up_and_format_thousands() -> None:
     example = two_task_example().model_copy(
         update={"tasks": [ExampleTask(name="API", role="desarrollo", hours=Decimal("20.5"))]}
     )
 
-    rendered = render_example(example, {"desarrollo": Decimal("62.55")})
+    view = example_view(example, {"desarrollo": Decimal("62.55")})
 
     # 20,5 h a 62,55 EUR/h = 1.282,275 → 1.282,28 (ROUND_HALF_UP)
-    assert "| API | desarrollo | 20,5 | 1.282,28 |" in rendered
-    assert "**Coste total:** 1.282,28 EUR" in rendered
+    assert [(row.hours, row.cost) for row in view.rows] == [("20,5", "1.282,28")]
+    assert view.total_cost == "1.282,28"
 
 
 def test_format_eur() -> None:
     assert format_eur(Decimal("825")) == "825,00"
     assert format_eur(Decimal("1234567.891")) == "1.234.567,89"
-
-
-def test_role_without_rate_is_rejected() -> None:
-    with pytest.raises(ValueError, match="diseño"):
-        render_example(two_task_example(), {"desarrollo": Decimal("62.50")})
 
 
 def test_catalog_with_role_without_rate_is_rejected() -> None:
@@ -107,18 +90,6 @@ def test_example_view_formats_rows_and_totals() -> None:
     assert view.total_cost == "825,00"
     assert view.team == "1 desarrollador, 1 diseñador"
     assert view.duration_weeks == 2
-
-
-def test_example_view_matches_render_example() -> None:
-    for example in load_examples(DEFAULT_HOURLY_RATES):
-        view = example_view(example, DEFAULT_HOURLY_RATES)
-        rendered = render_example(example, DEFAULT_HOURLY_RATES)
-
-        assert f"**Total de horas:** {view.total_hours}" in rendered
-        assert f"**Coste total:** {view.total_cost} EUR" in rendered
-        assert f"**Equipo recomendado:** {view.team}" in rendered
-        for row in view.rows:
-            assert f"| {row.name} | {row.role} | {row.hours} | {row.cost} |" in rendered
 
 
 def test_example_view_rejects_role_without_rate() -> None:
