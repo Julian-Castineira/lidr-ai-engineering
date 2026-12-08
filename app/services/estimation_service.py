@@ -6,7 +6,7 @@ devuelve la respuesta completa y `stream_estimate` la entrega por fragmentos; la
 mismo prompt y la misma clave de caché y registran las mismas métricas, nunca el contenido.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -80,7 +80,7 @@ class EstimationStream:
     def outcome(self) -> EstimationOutcome | QueryError | None:
         return self._outcome
 
-    def __iter__(self) -> Iterator[str]:
+    def __iter__(self) -> Generator[str, None, None]:
         if self._started:
             return
         self._started = True

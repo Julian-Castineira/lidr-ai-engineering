@@ -193,7 +193,11 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 
 **Contrato y errores.** Una vez abierto el stream, el estado HTTP es 200 y no se puede cambiar. Por eso los fallos del proveedor, antes o durante el texto, viajan como evento `error`; el cliente descarta el texto parcial. Los reintentos y el respaldo siguen ocurriendo en la pasarela antes del primer fragmento, como en el chat. Una vez enviado texto no se cambia de proveedor.
 
-**Desconexión del cliente.** Si el cliente corta la conexión, Starlette deja de consumir el generador. Al cerrarse, el generador cierra también el stream de la pasarela, de modo que la llamada al proveedor se abandona y el resultado no se guarda en la caché. En lugar de `estimation_completed` o `estimation_failed` se registra `estimation_cancelled`, con la versión del prompt. Se comprueba en la prueba manual.
+**Desconexión del cliente.** Si el cliente corta la conexión, FastAPI deja de consumir el generador del endpoint, pero no lo cierra: lo itera en el threadpool con `iterate_in_threadpool` y lo abandona, así que el cierre quedaría en manos del recolector de basura. La prueba manual lo confirmó: tras un corte solo constaba `llm_call_started`. Por eso el cierre se hace explícito en dos puntos:
+- **Endpoint.** Una dependencia con `yield` (`stream_closer`) entrega un `ExitStack` donde el endpoint registra `closing(iter(stream))`. Las dependencias de ámbito de petición y el productor SSE de FastAPI comparten la pila de salida de la petición, y la dependencia se resuelve antes, así que su salida se ejecuta después de que el productor termine, tanto si el stream acaba bien como si se corta.
+- **Pasarela.** `GatewayStream` cierra en un `finally` el stream de LiteLLM (`CustomStreamWrapper.close()`, que cierra la respuesta HTTP del proveedor).
+
+Al cerrarse, la llamada al proveedor se abandona, el resultado no se guarda en la caché y en lugar de `estimation_completed` o `estimation_failed` se registra `estimation_cancelled`, con la versión del prompt y el `request_id`. Si el corte llega antes del primer fragmento, el cierre espera a que termine el paso en curso del hilo (la apertura de la llamada, con sus reintentos), porque un hilo no se puede interrumpir. Lo cubren un test que corta la conexión por ASGI (`http.disconnect`) y la prueba manual.
 
 ## Risks / Trade-offs
 

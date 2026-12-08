@@ -550,18 +550,23 @@ class GatewayStream:
                     break
 
                 # Ya hay texto en pantalla: a partir de aquí no se cambia de proveedor.
-                if first_text:
-                    yield first_text
-                    try:
-                        for chunk in chunks:
-                            text = state.consume(chunk)
-                            if text:
-                                yield text
-                    except ProviderAPIError as exc:
-                        error = map_litellm_error(exc)
-                        gateway._log_failure(route, error, attempts, "propagate")
-                        self._result = error
-                        return
+                try:
+                    if first_text:
+                        yield first_text
+                        try:
+                            for chunk in chunks:
+                                text = state.consume(chunk)
+                                if text:
+                                    yield text
+                        except ProviderAPIError as exc:
+                            error = map_litellm_error(exc)
+                            gateway._log_failure(route, error, attempts, "propagate")
+                            self._result = error
+                            return
+                finally:
+                    # Si el consumidor deja de leer (cierra el generador), se libera ya la
+                    # conexión con el proveedor en lugar de esperar al recolector de basura.
+                    _close_quietly(chunks)
                 self._result = gateway._build_result(
                     text="".join(state.parts),
                     finish_reason=state.finish_reason,
@@ -582,6 +587,16 @@ class GatewayStream:
 
 
 _WORDS = re.compile(r"\S+\s*|\s+")
+
+
+def _close_quietly(chunks: Iterator[Any]) -> None:
+    """Cierra el stream del proveedor si lo admite; un fallo al cerrar no cambia el resultado."""
+    close = getattr(chunks, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:  # limpieza best-effort: nunca rompe el resultado
+            logger.debug("llm_stream_close_failed")
 
 
 def _read_until_text(chunks: Iterator[Any], state: _StreamState) -> str:

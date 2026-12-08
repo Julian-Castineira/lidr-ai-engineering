@@ -28,6 +28,10 @@
   - que pasan los tests de 2.1;
   - que los de `test_estimate_endpoint.py` siguen en verde sin cambios;
   - `ruff` y `mypy`.
+- [x] 2.3 Cerrar de forma explícita el stream cuando el cliente corta la conexión, porque FastAPI abandona el generador sin cerrarlo (hallazgo de la prueba manual de 7.2; diseño, decisión 9):
+  - dependencia `stream_closer` en el router;
+  - cierre del stream de LiteLLM en `GatewayStream`;
+  - tests que lo reproducen: `test_client_disconnect_cancels_the_provider_call` (corte por ASGI) y `test_closing_early_closes_the_provider_stream`. Antes del arreglo, el primero fallaba.
 
 ## 3. Cliente HTTP de la interfaz
 

@@ -1,6 +1,7 @@
 """Endpoint de estimación. El prefijo /api/v1 se fija al incluir el router en main.py."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, closing
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -168,6 +169,18 @@ async def create_estimation(
     return _to_response(outcome)
 
 
+def stream_closer() -> Iterator[ExitStack]:
+    """Cierra al final de la petición lo que el endpoint en streaming registre.
+
+    FastAPI itera el generador del endpoint en el threadpool y, si el cliente corta la
+    conexión, lo abandona sin cerrarlo: el cierre quedaría en manos del recolector de basura.
+    La salida de esta dependencia se ejecuta después de que termine el stream, tanto si acaba
+    bien como si se corta, así que el cierre es determinista.
+    """
+    with ExitStack() as stack:
+        yield stack
+
+
 @router.post(
     "/estimate/stream",
     response_class=EventSourceResponse,
@@ -186,12 +199,15 @@ def stream_estimation(
     gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
     settings: Annotated[Settings, Depends(get_settings)],
     loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
+    closer: Annotated[ExitStack, Depends(stream_closer)],
 ) -> Iterable[ServerSentEvent]:
     # Función síncrona: FastAPI la ejecuta en el threadpool y la pasarela itera sin bloquear.
     stream = stream_estimate(
         body, version=version, gateway=gateway, settings=settings, loader=loader
     )
-    for fragment in stream:
+    # Si el cliente corta, el cierre abandona la llamada al proveedor y registra la cancelación.
+    fragments = closer.enter_context(closing(iter(stream)))
+    for fragment in fragments:
         yield ServerSentEvent(event="delta", data=fragment)
     outcome = stream.outcome
     if isinstance(outcome, EstimationOutcome):

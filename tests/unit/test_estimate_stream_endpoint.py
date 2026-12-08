@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
+import anyio
 import pytest
 import structlog
 from fastapi import FastAPI
@@ -18,6 +19,7 @@ from app.schemas.estimation import EstimationRequest, EstimationResponse
 from app.services.estimation_service import stream_estimate
 from app.services.llm_gateway import LLMGateway
 from tests.conftest import (
+    ClosableLiteStream,
     FakeLiteLLM,
     LiteScript,
     LiteStream,
@@ -281,3 +283,60 @@ def test_closing_the_stream_early_is_logged_as_cancelled(settings: Settings) -> 
     again = stream_estimate(request, version="v3", gateway=gateway, settings=settings)
     assert "".join(again) == "".join(FRAGMENTS)
     assert len(fake.calls) == 2
+
+
+@pytest.mark.anyio
+async def test_client_disconnect_cancels_the_provider_call(settings: Settings) -> None:
+    """Corte real de la conexión (ASGI `http.disconnect`) tras el primer fragmento.
+
+    FastAPI abandona el generador del endpoint sin cerrarlo; la dependencia `stream_closer`
+    lo cierra al terminar la petición, así que el registro y el cierre no dependen del GC.
+    """
+    chunks = make_stream_chunks([f"parte {n} " for n in range(30)])
+    provider = ClosableLiteStream(chunks, delay_s=0.05)
+    app = build_client(settings, primary_only(provider)).app
+    request_body = json.dumps(body()).encode("utf-8")
+    first_delta = anyio.Event()
+    request_sent = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": request_body, "more_body": False}
+        await first_delta.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.body" and b"event: delta" in message.get("body", b""):
+            first_delta.set()
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": STREAM_URL,
+        "raw_path": STREAM_URL.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"content-type", b"application/json"), (b"x-request-id", b"corte-1")],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+
+    with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as events:
+        with anyio.fail_after(10):
+            await app(scope, receive, send)  # type: ignore[arg-type]
+
+    assert first_delta.is_set()
+    assert provider.closed
+    assert provider.consumed < len(chunks)
+    names = [e["event"] for e in events]
+    assert "estimation_cancelled" in names
+    assert "estimation_completed" not in names
+    assert "estimation_failed" not in names
+    assert "llm_cache_store" not in names
+    (cancelled,) = [e for e in events if e["event"] == "estimation_cancelled"]
+    assert cancelled["request_id"] == "corte-1"
