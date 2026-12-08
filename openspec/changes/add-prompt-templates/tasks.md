@@ -70,7 +70,7 @@
   - el evento `estimation_completed` lleva `prompt_version` `v3` y ningún registro contiene la transcripción;
   - `/openapi.json` incluye los valores de los enums y el query param `prompt_version`.
 - [x] 6.2 Cambiar `estimation_service.estimate` para que reciba `EstimationRequest` y `version` y renderice con el loader. Renombrar `PROMPT_VERSION` a `CHAT_PROMPT_VERSION` en el servicio, `streamlit_app.py` y sus tests, sin tocar el resto del chat (decisiones 7 y 8). Añadir al router el query param `prompt_version` con su validación y `prompt_version` en la respuesta (decisión 6). Verificar que pasan los tests de 6.1 y que los del chat (`test_chat_request.py`, `test_streamlit_app.py`, `test_estimation_prompt.py`) siguen en verde sin cambios de comportamiento.
-- [ ] 6.3 Actualizar la prueba `live` `tests/live/test_estimate_live.py` para enviar los tres parámetros y comprobar la estructura por formato (cabecera de la tabla de partidas o de fases, o ausencia de tablas con `narrative`). Ejecutar `uv run pytest -m live tests/live/test_estimate_live.py` (unos 0,01 USD) y anotar latencia, tokens y coste reales.
+- [x] 6.3 Actualizar la prueba `live` `tests/live/test_estimate_live.py` para enviar los tres parámetros y comprobar la estructura por formato (cabecera de la tabla de partidas o de fases, o ausencia de tablas con `narrative`). Ejecutar `uv run pytest -m live tests/live/test_estimate_live.py` (unos 0,01 USD) y anotar latencia, tokens y coste reales.
 
 ## 7. Documentación
 
