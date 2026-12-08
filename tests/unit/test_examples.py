@@ -9,6 +9,7 @@ from app.context.examples import (
     ESTIMATION_EXAMPLES,
     EstimationExample,
     ExampleTask,
+    example_view,
     format_eur,
     load_examples,
     render_example,
@@ -91,3 +92,35 @@ def test_catalog_with_role_without_rate_is_rejected() -> None:
 def test_examples_are_immutable() -> None:
     with pytest.raises(ValueError):
         ESTIMATION_EXAMPLES[0].title = "otro"  # type: ignore[misc]
+
+
+def test_example_view_formats_rows_and_totals() -> None:
+    view = example_view(two_task_example(), RATES)
+
+    assert view.title == "Web corporativa"
+    assert view.meeting_summary == "Web de cinco páginas con formulario de contacto."
+    assert [(row.name, row.role, row.hours, row.cost) for row in view.rows] == [
+        ("Maquetación", "desarrollo", "10", "625,00"),
+        ("Diseño visual", "diseño", "4", "200,00"),
+    ]
+    assert view.total_hours == "14"
+    assert view.total_cost == "825,00"
+    assert view.team == "1 desarrollador, 1 diseñador"
+    assert view.duration_weeks == 2
+
+
+def test_example_view_matches_render_example() -> None:
+    for example in load_examples(DEFAULT_HOURLY_RATES):
+        view = example_view(example, DEFAULT_HOURLY_RATES)
+        rendered = render_example(example, DEFAULT_HOURLY_RATES)
+
+        assert f"**Total de horas:** {view.total_hours}" in rendered
+        assert f"**Coste total:** {view.total_cost} EUR" in rendered
+        assert f"**Equipo recomendado:** {view.team}" in rendered
+        for row in view.rows:
+            assert f"| {row.name} | {row.role} | {row.hours} | {row.cost} |" in rendered
+
+
+def test_example_view_rejects_role_without_rate() -> None:
+    with pytest.raises(ValueError, match="diseño"):
+        example_view(two_task_example(), {"desarrollo": Decimal("62.50")})

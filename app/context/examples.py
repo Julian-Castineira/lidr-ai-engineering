@@ -154,8 +154,33 @@ def _rate_for(role: str, rates: Mapping[str, Decimal]) -> Decimal:
     return rates[role]
 
 
-def render_example(example: EstimationExample, rates: Mapping[str, Decimal]) -> str:
-    """Estimación del ejemplo en Markdown, con costes y totales calculados aquí."""
+class ExampleRow(BaseModel):
+    """Tarea de un ejemplo con horas y coste ya formateados para el prompt."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    role: str
+    hours: str
+    cost: str
+
+
+class ExampleView(BaseModel):
+    """Ejemplo listo para presentarse en una plantilla: todo calculado y formateado aquí."""
+
+    model_config = ConfigDict(frozen=True)
+
+    title: str
+    meeting_summary: str
+    rows: tuple[ExampleRow, ...]
+    total_hours: str
+    total_cost: str
+    team: str
+    duration_weeks: int
+
+
+def example_view(example: EstimationExample, rates: Mapping[str, Decimal]) -> ExampleView:
+    """Costes por tarea (horas x tarifa del rol) y totales, formateados en español."""
     rows = []
     total_hours = Decimal(0)
     total_cost = Decimal(0)
@@ -164,23 +189,41 @@ def render_example(example: EstimationExample, rates: Mapping[str, Decimal]) -> 
         total_hours += task.hours
         total_cost += cost
         rows.append(
-            f"| {task.name} | {task.role} | {format_hours(task.hours)} | {format_eur(cost)} |"
+            ExampleRow(
+                name=task.name,
+                role=task.role,
+                hours=format_hours(task.hours),
+                cost=format_eur(cost),
+            )
         )
+    return ExampleView(
+        title=example.title,
+        meeting_summary=example.meeting_summary,
+        rows=tuple(rows),
+        total_hours=format_hours(total_hours),
+        total_cost=format_eur(total_cost),
+        team=", ".join(example.team),
+        duration_weeks=example.duration_weeks,
+    )
 
+
+def render_example(example: EstimationExample, rates: Mapping[str, Decimal]) -> str:
+    """Estimación del ejemplo en Markdown, con costes y totales calculados aquí."""
+    view = example_view(example, rates)
     return "\n".join(
         [
-            f"**Resumen de la reunión:** {example.meeting_summary}",
+            f"**Resumen de la reunión:** {view.meeting_summary}",
             "",
-            f"## Estimación: {example.title}",
+            f"## Estimación: {view.title}",
             "",
             "| Tarea | Rol | Horas | Coste (EUR) |",
             "|---|---|---|---|",
-            *rows,
+            *(f"| {row.name} | {row.role} | {row.hours} | {row.cost} |" for row in view.rows),
             "",
-            f"**Total de horas:** {format_hours(total_hours)}",
-            f"**Coste total:** {format_eur(total_cost)} EUR",
-            f"**Equipo recomendado:** {', '.join(example.team)}",
-            f"**Duración:** {example.duration_weeks} semanas",
+            f"**Total de horas:** {view.total_hours}",
+            f"**Coste total:** {view.total_cost} EUR",
+            f"**Equipo recomendado:** {view.team}",
+            f"**Duración:** {view.duration_weeks} semanas",
         ]
     )
 
