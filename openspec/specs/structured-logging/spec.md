@@ -60,13 +60,6 @@ El servicio SHALL asociar a cada petición HTTP un `request_id`: el de la cabece
 - **WHEN** se atienden dos peticiones consecutivas
 - **THEN** los eventos de cada una llevan su propio `request_id` y ninguno de la segunda conserva el de la primera
 
-### Requirement: Identificador de turno en el chat
-La interfaz de chat SHALL generar un `request_id` por cada mensaje enviado y lo incluirá en todos los eventos registrados durante ese turno.
-
-#### Scenario: Turno correlacionado
-- **WHEN** el usuario envía un mensaje que provoca una llamada al LLM
-- **THEN** los eventos de la llamada y el registro del turno comparten el mismo `request_id`, distinto del de otros turnos
-
 ### Requirement: Ciclo de vida de las llamadas al LLM
 La pasarela SHALL registrar cada intento de llamada a un proveedor con tres eventos:
 - `llm_call_started`, con proveedor, modelo e intento;
@@ -102,3 +95,14 @@ Los eventos MUST NOT contener el texto de transcripciones, mensajes, prompts ni 
 #### Scenario: Campo sensible redactado
 - **WHEN** un evento se emite con un campo `api_key` o `messages`
 - **THEN** la salida muestra `[REDACTED]` en ese campo y no su valor
+
+### Requirement: Identificador de petición en el formulario
+La interfaz de formulario SHALL generar un `request_id` válido por cada envío, enviarlo en la cabecera `X-Request-ID` de la petición al servicio y mostrarlo junto a las métricas, de modo que todos los eventos que el servicio registra para esa estimación lleven ese mismo identificador.
+
+#### Scenario: Envío correlacionado
+- **WHEN** el usuario envía el formulario y el servicio atiende la estimación
+- **THEN** la petición lleva un `X-Request-ID`, los eventos del servicio para esa petición llevan ese `request_id` y la interfaz muestra el mismo valor
+
+#### Scenario: Envíos distintos
+- **WHEN** el usuario envía el formulario dos veces
+- **THEN** cada petición lleva un `X-Request-ID` distinto
