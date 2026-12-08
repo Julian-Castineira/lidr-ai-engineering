@@ -2,7 +2,7 @@
 
 ## 1. Dependencia
 
-- [ ] 1.1 Ejecutar `uv add "jinja2>=3.1.6"` y comprobar que `jinja2` aparece como dependencia directa en `pyproject.toml`, que `uv.lock` se actualiza sin cambiar otras versiones y que `uv run pytest` sigue en verde (línea base sin regresiones).
+- [x] 1.1 Ejecutar `uv add "jinja2>=3.1.6"` y comprobar que `jinja2` aparece como dependencia directa en `pyproject.toml`, que `uv.lock` se actualiza sin cambiar otras versiones y que `uv run pytest` sigue en verde (línea base sin regresiones).
 
 ## 2. Contrato de la petición y la respuesta
 
