@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from types import TracebackType
@@ -310,6 +311,33 @@ class LiteStream:
             raise self.error
 
 
+class ClosableLiteStream:
+    """Stream de LiteLLM que registra si se cierra y cuántos chunks se han leído.
+
+    `delay_s` simula un proveedor lento: espera antes de cada chunk salvo el primero.
+    """
+
+    def __init__(self, chunks: list[ModelResponseStream], *, delay_s: float = 0.0) -> None:
+        self._chunks = chunks
+        self._delay_s = delay_s
+        self.consumed = 0
+        self.closed = False
+
+    def __iter__(self) -> "ClosableLiteStream":
+        return self
+
+    def __next__(self) -> ModelResponseStream:
+        if self.closed or self.consumed == len(self._chunks):
+            raise StopIteration
+        if self.consumed and self._delay_s:
+            time.sleep(self._delay_s)
+        self.consumed += 1
+        return self._chunks[self.consumed - 1]
+
+    def close(self) -> None:
+        self.closed = True
+
+
 _LITELLM_REQUEST = httpx.Request("POST", "https://llm.invalid/v1/chat")
 
 
@@ -343,7 +371,7 @@ def make_litellm_error(
     return litellm.APIError(status_code=status, **args, response=response)
 
 
-LiteScript = ModelResponse | LiteStream | list[ModelResponseStream] | Exception
+LiteScript = ModelResponse | LiteStream | ClosableLiteStream | list[ModelResponseStream] | Exception
 
 
 @dataclass

@@ -16,6 +16,8 @@ AppEnv = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 LogFormat = Literal["auto", "console", "json"]
 HourlyRate = Annotated[Decimal, Field(gt=0)]
+# Versión de las plantillas de estimación (app/prompts/estimation/vN/) que se sirve por defecto.
+DEFAULT_ESTIMATION_PROMPT_VERSION = "v3"
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
     "desarrollo": Decimal("62.50"),
@@ -74,10 +76,22 @@ class Settings(BaseSettings):
     estimation_max_transcription_chars: int = Field(
         default=60_000, ge=50, validation_alias="ESTIMATION_MAX_TRANSCRIPTION_CHARS"
     )
-    # Límites del chat (streamlit_app.py): cada repregunta reenvía el historial completo.
-    chat_max_turns: int = Field(default=6, ge=1, validation_alias="CHAT_MAX_TURNS")
-    chat_max_followup_chars: int = Field(
-        default=2_000, ge=1, validation_alias="CHAT_MAX_FOLLOWUP_CHARS"
+    # Versión de plantillas por defecto del endpoint. El patrón solo admite nombres de versión;
+    # que la carpeta exista lo comprueba el arranque de la aplicación.
+    estimation_prompt_version: str = Field(
+        default=DEFAULT_ESTIMATION_PROMPT_VERSION,
+        pattern=r"^v[1-9][0-9]*$",
+        validation_alias="ESTIMATION_PROMPT_VERSION",
+    )
+    # Cliente HTTP de la interfaz (streamlit_app.py): URL del servicio y plazo total de cada
+    # estimación, que el cliente mide mientras lee el stream (el ping SSE renueva las lecturas).
+    estimation_api_url: str = Field(
+        default="http://127.0.0.1:8000",
+        pattern=r"^https?://\S+$",
+        validation_alias="ESTIMATION_API_URL",
+    )
+    estimation_api_timeout_s: float = Field(
+        default=180.0, gt=0, validation_alias="ESTIMATION_API_TIMEOUT_S"
     )
     # Caché exact-match de respuestas del LLM (en memoria, o Redis si se define CACHE_URL).
     cache_enabled: bool = Field(default=True, validation_alias="CACHE_ENABLED")

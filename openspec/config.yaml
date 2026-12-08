@@ -9,27 +9,32 @@ context: |
   la raíz: app/main.py (FastAPI: lifespan que valida la configuración y crea la pasarela
   de LLM, /health y routers bajo /api/v1), app/config.py (Pydantic Settings),
   app/routers/ con endpoints finos, app/schemas/ con los contratos HTTP, app/context/ con el
-  conocimiento precargado (CAG; punto de sustitución por RAG), app/prompts/ con prompts
-  versionados (nombre.vN.md) y app/services/ con la lógica, incluidas las llamadas al LLM
+  conocimiento precargado (CAG; punto de sustitución por RAG), app/prompts/ con plantillas
+  Jinja2 versionadas (<caso>/vN/system.j2, user.j2, examples.j2; loader.py con lista blanca de
+  versiones, StrictUndefined y evento prompt_rendered con el SHA-256 del system) y app/services/ con la lógica, incluidas las llamadas al LLM
   (llm_gateway.py es el único módulo que importa LiteLLM: pasarela multiproveedor con
-  reintentos y fallback propios, consulta asíncrona y en streaming, usada por el endpoint y
-  el chat, con caché exact-match de respuestas en app/services/cache.py, en memoria o en
-  Redis; llm_service.py es el único que importa el SDK de Anthropic, cliente nativo para
-  los experimentos). Servicio actual: POST /api/v1/estimate (estimador de proyectos a
-  partir de la transcripción de una reunión) y una interfaz de chat en streamlit_app.py
-  (raíz) que consume los servicios directamente, con historial multiturno acotado; ambos
-  comparten el system prompt vigente (estimation_system.v2.md). experiments/ para scripts
+  reintentos y fallback propios, consulta asíncrona y en streaming, con caché exact-match
+  de respuestas en app/services/cache.py, en memoria o en Redis; llm_service.py es el único
+  que importa el SDK de Anthropic, cliente nativo para los experimentos). Servicio actual:
+  POST /api/v1/estimate y POST /api/v1/estimate/stream (Server-Sent Events delta, done y
+  error; la validación 422 antes de abrir el stream), estimador de proyectos a partir de la
+  transcripción de una reunión, con project_type, detail_level y output_format tipados y
+  ?prompt_version opcional (versión vigente v3, ESTIMATION_PROMPT_VERSION). Interfaz en
+  streamlit_app.py (raíz): formulario que llama por HTTP al endpoint en streaming con el
+  cliente httpx de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S),
+  sin importar app.services ni API keys. experiments/ para scripts
   de experimentación; memoria de cada entrega en docs/sesiones/sesion-NN.md; ejercicios
   independientes en ejercicios/sesion-NN/.
   Stack y versiones: Python 3.11+ (3.12 en .python-version) gestionado con uv
   (pyproject.toml + uv.lock, sin build backend); FastAPI 0.165 y uvicorn 0.54;
   anthropic 2.x (usa httpx2, que también usa el TestClient de Starlette),
-  pydantic-settings 2.x, streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
+  pydantic-settings 2.x, jinja2 3.1 (plantillas de prompts), streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
+  httpx 0.29 (cliente de la interfaz; tests con httpx.MockTransport),
   litellm==1.111.1 (versión exacta; se importa con LITELLM_MODE=PRODUCTION y el mapa de
   precios local), redis-py 8 (Redis 8.12 opcional vía docker-compose.yml, CACHE_URL; sin
   él la caché es en memoria), structlog 26 (registro estructurado en app/logging_config.py:
   consola en development y JSON en test/production, LOG_FORMAT; request_id por petición vía
-  X-Request-ID y por turno del chat; eventos llm_call_started/completed/failed; tests de
+  X-Request-ID, uno nuevo por envío del formulario; eventos llm_call_started/completed/failed; tests de
   registro con structlog.testing.capture_logs); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
   modo strict.
   Modelos de IA y proveedores: Anthropic y Google Gemini a través de la pasarela. Principal
@@ -38,7 +43,7 @@ context: |
   claude-haiku-4-5-20251001 solo como modelo legacy de experimentos. Costes con la tabla
   propia de pricing.py, no con la de LiteLLM.
   Modelo, parámetros y precios en configuración (variables LLM_*), nunca en el código de
-  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*, CHAT_*).
+  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*).
   Nunca se registran transcripciones ni salidas del modelo. El SDK 2.x usa la API
   2026-10-21, que elimina temperature/top_p/top_k en todos los modelos; solo las llamadas
   legacy de experiments/ usan la API 2023-06-01. LiteLLM envía a Anthropic la 2023-06-01 (no

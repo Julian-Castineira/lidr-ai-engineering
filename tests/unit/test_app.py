@@ -14,6 +14,11 @@ from app.routers.estimations import get_llm_gateway
 from app.services.llm_gateway import LLMGateway
 from tests.conftest import FAKE_GEMINI_KEY, FAKE_KEY, FakeLiteLLM, make_model_response
 
+ESTIMATION_PARAMS = {
+    "project_type": "web_saas",
+    "detail_level": "medium",
+    "output_format": "line_items",
+}
 TRANSCRIPTION = "Cliente: queremos una landing con formulario conectado al CRM y un blog sencillo."
 
 
@@ -63,7 +68,7 @@ def test_openapi_and_docs(use_settings: Callable[[Callable[[], Settings]], None]
     assert schema["info"]["title"] == "Estimador CAG"
     assert schema["info"]["version"] == __version__
     assert schema["info"]["description"]
-    assert set(schema["paths"]) == {"/api/v1/estimate", "/health"}
+    assert set(schema["paths"]) == {"/api/v1/estimate", "/api/v1/estimate/stream", "/health"}
     operation = schema["paths"]["/api/v1/estimate"]["post"]
     assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "EstimationRequest"
@@ -142,6 +147,21 @@ def test_startup_fails_when_an_example_role_has_no_rate(
         pass
 
 
+def test_startup_fails_with_unknown_prompt_version(
+    use_settings: Callable[[Callable[[], Settings]], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ESTIMATION_PROMPT_VERSION", "v99")
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY))
+
+    with pytest.raises(RuntimeError) as exc_info, TestClient(app):
+        pass
+
+    message = str(exc_info.value)
+    assert "ESTIMATION_PROMPT_VERSION" in message
+    assert "v99" in message
+    assert "v3" in message
+
+
 def test_startup_error_does_not_reveal_secrets(
     use_settings: Callable[[Callable[[], Settings]], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -165,7 +185,9 @@ def test_log_level_warning_hides_info(
     )
 
     with caplog.at_level(logging.DEBUG), TestClient(app) as client:
-        response = client.post("/api/v1/estimate", json={"transcription": TRANSCRIPTION})
+        response = client.post(
+            "/api/v1/estimate", json={"transcription": TRANSCRIPTION, **ESTIMATION_PARAMS}
+        )
 
     assert response.status_code == 200
     assert not any("estimation_completed" in record.getMessage() for record in caplog.records)

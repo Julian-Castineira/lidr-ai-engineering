@@ -1,305 +1,300 @@
-"""Interfaz de chat (streamlit_app.py) con el LLM simulado: sin red ni API key real."""
+"""Interfaz de estimación (streamlit_app.py) contra un servicio simulado: sin red ni API keys."""
 
-import re
+import ast
+import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import streamlit as st
-import structlog
 from streamlit.testing.v1 import AppTest
-from structlog.testing import capture_logs
 
 from app.config import Settings
-from app.services.llm_gateway import LLMGateway
-from app.services.schemas import ERROR_MESSAGES
-from tests.conftest import (
-    FAKE_KEY,
-    FakeLiteLLM,
-    LiteScript,
-    LiteStream,
-    make_litellm_error,
-    make_stream_chunks,
+from app.schemas.estimation import DetailLevel, OutputFormat, ProjectType
+from app.ui.estimation_client import (
+    DETAIL_LEVEL_LABELS,
+    OUTPUT_FORMAT_LABELS,
+    PROJECT_TYPE_LABELS,
+    EstimationClient,
 )
 
 APP_PATH = Path(__file__).resolve().parents[2] / "streamlit_app.py"
-PRIMARY = "anthropic/claude-haiku-5-5"
-BACKUP = "gemini/gemini-3.5-flash-lite"
 TRANSCRIPTION = (
     "Cliente: queremos una landing para captar alumnos, conectada a HubSpot, y un blog "
     "para publicar noticias dos veces al mes."
 )
-ESTIMATION = "## Estimación: Landing con blog\n\nTabla de tareas y totales."
-REVISED = "## Estimación: Landing sin blog\n\nTabla revisada."
+FRAGMENTS = ["## Estimación: Landing con blog\n\n", "| Fase | Semanas |\n", "| Diseño | 1 |"]
+ESTIMATION = "".join(FRAGMENTS)
 
-UseApp = Callable[..., tuple[AppTest, FakeLiteLLM]]
+Handler = Callable[[httpx.Request], httpx.Response]
+UseApp = Callable[..., tuple[AppTest, list[httpx.Request]]]
 
 
-def streamed(text: str, **kwargs: Any) -> list[Any]:
-    """Chunks de un stream con el texto troceado palabra a palabra."""
-    return make_stream_chunks(re.findall(r"\S+\s*|\s+", text), **kwargs)
+def done_payload(**overrides: Any) -> dict[str, Any]:
+    payload = {
+        "estimation": ESTIMATION,
+        "model": "claude-haiku-5-5",
+        "provider": "anthropic",
+        "fallback_used": False,
+        "cache_hit": False,
+        "prompt_version": "v3",
+        "usage": {"input_tokens": 4000, "output_tokens": 1500},
+        "finish_reason": "stop",
+        "latency_ms": 8123.0,
+        "cost_usd": 0.0011,
+    }
+    return {**payload, **overrides}
+
+
+def sse(*events: tuple[str, Any]) -> str:
+    return "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events)
+
+
+def stream_response(request: httpx.Request, text: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        headers={
+            "content-type": "text/event-stream; charset=utf-8",
+            "X-Request-ID": request.headers["X-Request-ID"],
+        },
+        content=text.encode("utf-8"),
+    )
+
+
+def ok(*, fragments: list[str] = FRAGMENTS, **done: Any) -> Handler:
+    estimation = "".join(fragments)
+    events = [
+        *[("delta", f) for f in fragments],
+        ("done", done_payload(estimation=estimation, **done)),
+    ]
+    return lambda request: stream_response(request, sse(*events))
 
 
 @pytest.fixture
-def use_app(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[UseApp]:
-    """Arranca la app con una configuración y una pasarela sobre un LiteLLM simulado."""
-    build = LLMGateway.from_settings
+def use_app(monkeypatch: pytest.MonkeyPatch, settings_without_key: Settings) -> Iterator[UseApp]:
+    """Arranca la interfaz con un cliente sobre `MockTransport` y una configuración sin claves."""
+    build = EstimationClient.from_settings
 
-    def start(
-        script: dict[str, list[LiteScript]] | None = None, *, app_settings: Settings | None = None
-    ) -> tuple[AppTest, FakeLiteLLM]:
-        fake = FakeLiteLLM(script or {})
-        current = app_settings or settings
-        monkeypatch.setattr("app.config.get_settings", lambda: current)
+    def start(*handlers: Handler) -> tuple[AppTest, list[httpx.Request]]:
+        queue = list(handlers)
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return queue.pop(0)(request)
+
+        monkeypatch.setattr("app.config.get_settings", lambda: settings_without_key)
         monkeypatch.setattr(
-            LLMGateway,
+            EstimationClient,
             "from_settings",
-            lambda s: build(s, completion=fake.completion, sleep=fake.sleep),
+            lambda s: build(s, transport=httpx.MockTransport(handler)),
         )
         app = AppTest.from_file(APP_PATH, default_timeout=10)
         app.run()
-        return app, fake
+        return app, seen
 
     st.cache_resource.clear()
     yield start
     st.cache_resource.clear()
 
 
-def send(app: AppTest, text: str) -> AppTest:
-    return app.chat_input[0].set_value(text).run()
+def submit(
+    app: AppTest,
+    transcription: str = TRANSCRIPTION,
+    *,
+    project_type: ProjectType | None = None,
+    detail_level: DetailLevel | None = None,
+    output_format: OutputFormat | None = None,
+) -> AppTest:
+    app.text_area(key="transcription").input(transcription)
+    for key, value in (
+        ("project_type", project_type),
+        ("detail_level", detail_level),
+        ("output_format", output_format),
+    ):
+        if value is not None:
+            app.selectbox(key=key).set_value(value)
+    return app.button[0].click().run()
 
 
-def messages(app: AppTest) -> list[tuple[str, str]]:
-    return [
-        (message.name, "".join(block.value for block in message.markdown))
-        for message in app.chat_message
-    ]
+def main_markdown(app: AppTest) -> str:
+    return "\n".join(str(block.value) for block in app.main.markdown)
 
 
 def sidebar_text(app: AppTest) -> str:
     parts = [element.value for element in app.sidebar.markdown]
     parts += [element.value for element in app.sidebar.caption]
-    parts += [element.value for element in app.sidebar.code]
     return "\n".join(str(part) for part in parts)
 
 
-def test_first_estimation_is_streamed_and_kept(use_app: UseApp) -> None:
-    app, fake = use_app({PRIMARY: [streamed(ESTIMATION)]})
+def metrics(app: AppTest) -> dict[str, str]:
+    return {metric.label: str(metric.value) for metric in app.sidebar.metric}
 
-    send(app, TRANSCRIPTION)
+
+def test_form_controls_before_any_estimation(use_app: UseApp) -> None:
+    app, seen = use_app()
 
     assert not app.exception
-    assert messages(app) == [("user", TRANSCRIPTION), ("assistant", ESTIMATION)]
-    assert fake.models_called() == [PRIMARY]
-    assert fake.calls[0]["stream"] is True
-    assert "<transcripcion>" in fake.calls[0]["messages"][1]["content"]
-
-
-def test_followup_keeps_the_history(use_app: UseApp) -> None:
-    app, fake = use_app({PRIMARY: [streamed(ESTIMATION), streamed(REVISED)]})
-
-    send(app, TRANSCRIPTION)
-    send(app, "¿Y sin el blog?")
-
-    assert messages(app) == [
-        ("user", TRANSCRIPTION),
-        ("assistant", ESTIMATION),
-        ("user", "¿Y sin el blog?"),
-        ("assistant", REVISED),
-    ]
-    sent = fake.calls[1]["messages"]
-    assert [message["role"] for message in sent] == ["system", "user", "assistant", "user"]
-
-
-def test_short_transcription_is_rejected_without_calling(use_app: UseApp) -> None:
-    app, fake = use_app()
-
-    send(app, "Demasiado corta")
-
-    assert any("50 caracteres" in warning.value for warning in app.warning)
-    assert messages(app) == []
-    assert fake.calls == []
-
-
-def test_turn_limit_is_enforced(use_app: UseApp, settings: Settings) -> None:
-    limited = settings.model_copy(update={"chat_max_turns": 1})
-    app, fake = use_app({PRIMARY: [streamed(ESTIMATION)]}, app_settings=limited)
-
-    send(app, TRANSCRIPTION)
-    send(app, "¿Y sin el blog?")
-
-    assert any("nueva estimación" in warning.value for warning in app.warning)
-    assert len(fake.calls) == 1
-    assert len(messages(app)) == 2
-
-
-def test_provider_error_shows_generic_message(use_app: UseApp, settings: Settings) -> None:
-    single = settings.model_copy(update={"fallback_models": [], "max_retries": 0})
-    app, _ = use_app({PRIMARY: [make_litellm_error("429")]}, app_settings=single)
-
-    send(app, TRANSCRIPTION)
-
-    assert [error.value for error in app.error] == [ERROR_MESSAGES["rate_limit"]]
-    app.run()
-    assert messages(app) == []
-
-
-def test_failure_mid_stream_does_not_store_the_turn(use_app: UseApp) -> None:
-    partial = LiteStream(streamed("## Estim")[:1], error=make_litellm_error("connection"))
-    app, fake = use_app({PRIMARY: [partial], BACKUP: [streamed(ESTIMATION)]})
-
-    send(app, TRANSCRIPTION)
-
-    assert [error.value for error in app.error] == [ERROR_MESSAGES["connection"]]
-    assert fake.models_called() == [PRIMARY]  # tras el primer fragmento no hay fallback
-    app.run()  # siguiente interacción: el texto parcial ya no se pinta
-    assert messages(app) == []
-
-
-def test_sidebar_before_any_call(use_app: UseApp) -> None:
-    app, _ = use_app()
-
-    text = sidebar_text(app)
-    assert "estimador experto" in text  # system prompt
-    assert "Aún no hay llamadas" in text
-    assert len(app.sidebar.expander) >= 2
-    assert all(f"Ejemplo {index}" in text for index in range(1, 6))
+    assert app.text_area(key="transcription").value == ""
+    for key, enum, labels in (
+        ("project_type", ProjectType, PROJECT_TYPE_LABELS),
+        ("detail_level", DetailLevel, DETAIL_LEVEL_LABELS),
+        ("output_format", OutputFormat, OUTPUT_FORMAT_LABELS),
+    ):
+        assert app.selectbox(key=key).options == [labels[member] for member in enum]  # type: ignore[index]
+    assert app.selectbox(key="project_type").value == ProjectType.WEB_SAAS
+    assert app.selectbox(key="detail_level").value == DetailLevel.MEDIUM
+    assert app.selectbox(key="output_format").value == OutputFormat.LINE_ITEMS
+    assert len(app.button) == 1
+    assert "Aún no hay estimaciones" in sidebar_text(app)
     assert not app.sidebar.metric
+    assert seen == []
 
 
-def test_sidebar_shows_metrics_of_the_last_call(use_app: UseApp) -> None:
-    app, _ = use_app({PRIMARY: [streamed(ESTIMATION, input_tokens=4_000, output_tokens=1_500)]})
+def test_successful_estimation_sends_the_parameters_and_shows_metrics(use_app: UseApp) -> None:
+    app, seen = use_app(ok())
 
-    send(app, TRANSCRIPTION)
-
-    metrics = {metric.label: metric.value for metric in app.sidebar.metric}
-    assert metrics["Tokens de entrada"] == "4.000"
-    assert metrics["Tokens de salida"] == "1.500"
-    assert metrics["Coste"].endswith("USD")
-    assert metrics["Latencia"].endswith(" s")
-    text = sidebar_text(app)
-    assert "anthropic" in text
-    assert "claude-haiku-5-5" in text
-    assert "stop" in text
-    assert "respaldo" not in text
-    assert "Aún no hay llamadas" not in text
-
-
-def test_sidebar_shows_the_backup_provider(use_app: UseApp) -> None:
-    app, fake = use_app(
-        {
-            PRIMARY: [make_litellm_error("529")],
-            BACKUP: [streamed(ESTIMATION, model="gemini-3.5-flash-lite")],
-        }
+    submit(
+        app,
+        project_type=ProjectType.DATA_PIPELINE,
+        detail_level=DetailLevel.DETAILED,
+        output_format=OutputFormat.PHASES_TABLE,
     )
 
-    send(app, TRANSCRIPTION)
-
-    assert fake.models_called() == [PRIMARY, BACKUP]
-    assert messages(app)[1] == ("assistant", ESTIMATION)
+    assert not app.exception
+    (request,) = seen
+    assert request.url.path == "/api/v1/estimate/stream"
+    assert json.loads(request.content) == {
+        "transcription": TRANSCRIPTION,
+        "project_type": "data_pipeline",
+        "detail_level": "detailed",
+        "output_format": "phases_table",
+    }
+    assert "Estimación: Landing con blog" in main_markdown(app)
+    values = metrics(app)
+    assert values["Tokens de entrada"] == "4.000"
+    assert values["Tokens de salida"] == "1.500"
+    assert values["Latencia"] == "8.1 s"
+    assert values["Coste"] == "0.0011 USD"
     text = sidebar_text(app)
-    assert "gemini" in text
-    assert "gemini-3.5-flash-lite" in text
-    assert "respaldo" in text
+    for expected in (
+        "anthropic",
+        "claude-haiku-5-5",
+        "v3",
+        "stop",
+        request.headers["X-Request-ID"],
+    ):
+        assert expected in text
+    assert "respaldo" not in text
+    assert "caché" not in text
+    assert not app.error
 
 
-def test_truncated_response_is_flagged(use_app: UseApp) -> None:
-    app, _ = use_app({PRIMARY: [streamed(ESTIMATION, finish_reason="length")]})
+def test_backup_cache_and_unknown_cost_are_flagged(use_app: UseApp) -> None:
+    app, _ = use_app(
+        ok(provider="gemini", model="gemini-3.5-flash-lite", fallback_used=True),
+        ok(cache_hit=True, cost_usd=None),
+    )
 
-    send(app, TRANSCRIPTION)
+    submit(app)
+    assert "respaldo" in sidebar_text(app)
+
+    submit(app)
+    assert "caché" in sidebar_text(app)
+    assert metrics(app)["Coste"] == "n/d"
+
+
+def test_truncated_estimation_is_flagged(use_app: UseApp) -> None:
+    app, _ = use_app(ok(finish_reason="length"))
+
+    submit(app)
 
     assert any("incompleta" in warning.value for warning in app.warning)
     assert "length" in sidebar_text(app)
 
 
-def test_new_estimation_clears_history_and_metrics(use_app: UseApp) -> None:
-    app, _ = use_app({PRIMARY: [streamed(ESTIMATION)]})
-    send(app, TRANSCRIPTION)
+@pytest.mark.parametrize("transcription", ["", "   \n "], ids=["vacia", "espacios"])
+def test_empty_transcription_is_not_sent(use_app: UseApp, transcription: str) -> None:
+    app, seen = use_app()
 
-    app.sidebar.button[0].click().run()
+    submit(app, transcription)
 
-    assert messages(app) == []
-    assert "Aún no hay llamadas" in sidebar_text(app)
+    assert seen == []
+    assert any("transcripción" in warning.value for warning in app.warning)
 
 
-def test_missing_api_key_warns_and_does_not_call(
-    use_app: UseApp, settings_without_key: Settings
+def failing_mid_stream(request: httpx.Request) -> httpx.Response:
+    error = {
+        "error_type": "connection",
+        "message": "No se ha podido conectar con el proveedor de IA.",
+    }
+    return stream_response(request, sse(("delta", FRAGMENTS[0]), ("error", error)))
+
+
+def unreachable(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("Connection refused", request=request)
+
+
+def validation_422(_: httpx.Request) -> httpx.Response:
+    detail = [{"type": "string_too_short", "loc": ["body", "transcription"], "msg": "Muy corta."}]
+    return httpx.Response(422, json={"detail": detail})
+
+
+@pytest.mark.parametrize(
+    ("handler", "expected"),
+    [
+        (failing_mid_stream, "No se ha podido conectar con el proveedor de IA."),
+        (unreachable, "uv run uvicorn app.main:app"),
+        (validation_422, "transcription: Muy corta."),
+    ],
+    ids=["error-a-mitad", "servicio-caido", "validacion"],
+)
+def test_failures_replace_the_previous_estimation(
+    use_app: UseApp, handler: Handler, expected: str
 ) -> None:
-    app, fake = use_app(app_settings=settings_without_key)
+    app, _ = use_app(ok(), handler)
+    submit(app)
+    assert "Estimación: Landing con blog" in main_markdown(app)
 
-    assert any("ANTHROPIC_API_KEY" in warning.value for warning in app.warning)
-    send(app, TRANSCRIPTION)
+    submit(app)
 
-    assert fake.calls == []
-    assert all(role != "assistant" for role, _ in messages(app))
-
-
-def test_missing_key_of_a_gemini_primary(use_app: UseApp) -> None:
-    gemini_primary = Settings(  # type: ignore[call-arg]
-        _env_file=None,
-        ANTHROPIC_API_KEY=FAKE_KEY,
-        LLM_PROVIDER="gemini",
-        LLM_MODEL="gemini-3.5-flash-lite",
-    )
-    app, fake = use_app(app_settings=gemini_primary)
-
-    assert any("GEMINI_API_KEY" in warning.value for warning in app.warning)
-    send(app, TRANSCRIPTION)
-
-    assert fake.calls == []
+    shown = [element.value for element in [*app.error, *app.warning]]
+    assert any(expected in str(value) for value in shown)
+    assert "Estimación: Landing con blog" not in main_markdown(app)
+    assert not app.sidebar.metric
 
 
-def test_html_in_messages_is_not_interpreted(use_app: UseApp) -> None:
-    answer = "## Estimación\n\n<script>alert('x')</script>"
-    app, _ = use_app({PRIMARY: [streamed(answer)]})
+def test_each_submission_has_its_own_request_id(use_app: UseApp) -> None:
+    app, seen = use_app(ok(), ok())
 
-    send(app, TRANSCRIPTION)
+    submit(app)
+    submit(app)
 
-    blocks = [block for message in app.chat_message for block in message.markdown]
-    assert blocks
+    ids = [request.headers["X-Request-ID"] for request in seen]
+    assert len(set(ids)) == 2
+    assert ids[1] in sidebar_text(app)
+
+
+def test_html_in_the_estimation_is_not_interpreted(use_app: UseApp) -> None:
+    app, _ = use_app(ok(fragments=["## Estimación\n\n", "<script>alert('x')</script>"]))
+
+    submit(app)
+
+    blocks = list(app.main.markdown)
+    assert any("<script>" in str(block.value) for block in blocks)
     assert all(not block.proto.allow_html for block in blocks)
-    assert "<script>" in messages(app)[1][1]  # se muestra como texto, no como HTML
 
 
-def test_repeated_transcription_is_served_from_cache(use_app: UseApp) -> None:
-    app, fake = use_app({PRIMARY: [streamed(ESTIMATION)]})
-    send(app, TRANSCRIPTION)
-    app.sidebar.button[0].click().run()  # Nueva estimación
+def test_interface_does_not_import_the_services() -> None:
+    tree = ast.parse(APP_PATH.read_text(encoding="utf-8"))
+    modules = [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
+    modules += [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    ]
 
-    send(app, TRANSCRIPTION)
-
-    assert fake.models_called() == [PRIMARY]
-    assert messages(app) == [("user", TRANSCRIPTION), ("assistant", ESTIMATION)]
-    assert "caché" in sidebar_text(app)
-    metrics = {metric.label: metric.value for metric in app.sidebar.metric}
-    assert metrics["Coste"] == "0.0000 USD"
-
-
-def test_fresh_answer_does_not_claim_cache(use_app: UseApp) -> None:
-    app, _ = use_app({PRIMARY: [streamed(ESTIMATION)]})
-
-    send(app, TRANSCRIPTION)
-
-    assert "caché" not in sidebar_text(app)
-
-
-def test_each_turn_has_its_own_request_id(use_app: UseApp) -> None:
-    app, _ = use_app({PRIMARY: [streamed(ESTIMATION), streamed(REVISED)]})
-
-    with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as first:
-        send(app, TRANSCRIPTION)
-    with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as second:
-        send(app, "¿Y sin el blog?")
-
-    def turn_ids(events: list[dict[str, object]]) -> set[object]:
-        relevant = [
-            e for e in events if e["event"] in {"llm_call_completed", "estimation_chat_completed"}
-        ]
-        assert len(relevant) == 2
-        return {event.get("request_id") for event in relevant}
-
-    first_ids, second_ids = turn_ids(first), turn_ids(second)
-    assert len(first_ids) == 1 and None not in first_ids
-    assert len(second_ids) == 1 and None not in second_ids
-    assert first_ids != second_ids
+    assert not [module for module in modules if module.startswith("app.services")]

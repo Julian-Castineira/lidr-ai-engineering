@@ -34,8 +34,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LOG_LEVEL",
         "ESTIMATION_HOURLY_RATES",
         "ESTIMATION_MAX_TRANSCRIPTION_CHARS",
-        "CHAT_MAX_TURNS",
-        "CHAT_MAX_FOLLOWUP_CHARS",
+        "ESTIMATION_PROMPT_VERSION",
         "GEMINI_API_KEY",
         "LLM_FALLBACK_MODELS",
         "CACHE_ENABLED",
@@ -43,6 +42,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "CACHE_URL",
         "CACHE_MAX_ENTRIES",
         "LOG_FORMAT",
+        "ESTIMATION_API_URL",
+        "ESTIMATION_API_TIMEOUT_S",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -177,8 +178,6 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("ESTIMATION_HOURLY_RATES", '{"desarrollo": -10}'),
         ("ESTIMATION_HOURLY_RATES", "{}"),
         ("ESTIMATION_MAX_TRANSCRIPTION_CHARS", "49"),
-        ("CHAT_MAX_TURNS", "0"),
-        ("CHAT_MAX_FOLLOWUP_CHARS", "0"),
         ("LLM_FALLBACK_MODELS", "gpt-4o"),
         ("LLM_FALLBACK_MODELS", "openai/gpt-4o"),
         ("LLM_FALLBACK_MODELS", "gemini/"),
@@ -186,6 +185,12 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("CACHE_MAX_ENTRIES", "0"),
         ("CACHE_ENABLED", "quizas"),
         ("LOG_FORMAT", "xml"),
+        ("ESTIMATION_PROMPT_VERSION", "3"),
+        ("ESTIMATION_PROMPT_VERSION", "v0"),
+        ("ESTIMATION_PROMPT_VERSION", "../v3"),
+        ("ESTIMATION_API_URL", "ftp://ejemplo"),
+        ("ESTIMATION_API_URL", "127.0.0.1:8000"),
+        ("ESTIMATION_API_TIMEOUT_S", "0"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -197,22 +202,6 @@ def test_invalid_app_values_name_the_variable(
 
     # El error nombra la variable de entorno tal como se escribe en .env.
     assert variable in str(exc_info.value)
-
-
-def test_chat_defaults() -> None:
-    settings = make_settings()
-
-    assert settings.chat_max_turns == 6
-    assert settings.chat_max_followup_chars == 2_000
-
-
-def test_chat_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CHAT_MAX_TURNS", "3")
-    monkeypatch.setenv("CHAT_MAX_FOLLOWUP_CHARS", "500")
-    settings = make_settings()
-
-    assert settings.chat_max_turns == 3
-    assert settings.chat_max_followup_chars == 500
 
 
 def test_provider_accepts_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -298,3 +287,22 @@ def test_log_format_default_and_override(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setenv("LOG_FORMAT", "json")
     assert make_settings().log_format == "json"
+
+
+def test_prompt_version_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make_settings().estimation_prompt_version == "v3"
+
+    monkeypatch.setenv("ESTIMATION_PROMPT_VERSION", "v12")
+    assert make_settings().estimation_prompt_version == "v12"
+
+
+def test_estimation_api_client_defaults_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = make_settings()
+    assert settings.estimation_api_url == "http://127.0.0.1:8000"
+    assert settings.estimation_api_timeout_s == 180
+
+    monkeypatch.setenv("ESTIMATION_API_URL", "https://estimador.ejemplo.test")
+    monkeypatch.setenv("ESTIMATION_API_TIMEOUT_S", "30.5")
+    settings = make_settings()
+    assert settings.estimation_api_url == "https://estimador.ejemplo.test"
+    assert settings.estimation_api_timeout_s == 30.5

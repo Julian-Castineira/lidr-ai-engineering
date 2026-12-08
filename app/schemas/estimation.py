@@ -1,6 +1,7 @@
 """Contratos de `POST /api/v1/estimate` y de las respuestas de error."""
 
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
@@ -10,6 +11,31 @@ from app.services.schemas import ErrorType
 MIN_TRANSCRIPTION_CHARS = 50
 
 FinishReason = Literal["stop", "length", "other"]
+
+
+class ProjectType(StrEnum):
+    """Tipo de proyecto que se estima; la plantilla lo nombra en el rol del estimador."""
+
+    MOBILE_APP = "mobile_app"
+    WEB_SAAS = "web_saas"
+    INTERNAL_TOOL = "internal_tool"
+    DATA_PIPELINE = "data_pipeline"
+
+
+class DetailLevel(StrEnum):
+    """Extensión de la estimación: número de filas o fases y supuestos que se piden."""
+
+    SUMMARY = "summary"
+    MEDIUM = "medium"
+    DETAILED = "detailed"
+
+
+class OutputFormat(StrEnum):
+    """Forma de la estimación: tabla de fases, tabla de partidas o texto en párrafos."""
+
+    PHASES_TABLE = "phases_table"
+    LINE_ITEMS = "line_items"
+    NARRATIVE = "narrative"
 
 
 class EstimationRequest(BaseModel):
@@ -22,7 +48,10 @@ class EstimationRequest(BaseModel):
                     "transcription": (
                         "Cliente: necesitamos una landing para captar alumnos conectada a "
                         "HubSpot y un blog para publicar noticias dos veces al mes."
-                    )
+                    ),
+                    "project_type": "web_saas",
+                    "detail_level": "medium",
+                    "output_format": "line_items",
                 }
             ]
         },
@@ -36,6 +65,19 @@ class EstimationRequest(BaseModel):
             "Transcripción de la reunión con el cliente (texto plano). Máximo configurable "
             "con ESTIMATION_MAX_TRANSCRIPTION_CHARS (60.000 caracteres por defecto)."
         ),
+    )
+    project_type: ProjectType = Field(description="Tipo de proyecto que se estima.")
+    detail_level: DetailLevel = Field(
+        description=(
+            "summary: como máximo 5 filas o fases; medium: supuestos generales; "
+            "detailed: supuestos y rango de confianza por fase o partida."
+        )
+    )
+    output_format: OutputFormat = Field(
+        description=(
+            "phases_table: tabla por fases; line_items: tabla de tareas con rol, horas y "
+            "coste; narrative: tres párrafos."
+        )
     )
 
 
@@ -61,6 +103,7 @@ class EstimationResponse(BaseModel):
         default=False,
         description="Verdadero si la estimación salió de la caché sin llamar al LLM (coste 0).",
     )
+    prompt_version: str = Field(description="Versión de las plantillas del prompt usada.")
     usage: TokenUsage
     finish_reason: FinishReason = Field(
         description="stop: terminó de forma natural; length: truncada por max_tokens."

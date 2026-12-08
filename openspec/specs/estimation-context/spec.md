@@ -40,22 +40,34 @@ El sistema SHALL leer de la configuración las tarifas en EUR por hora de cada r
 - **THEN** la carga falla con un error de validación
 
 ### Requirement: Estructura del system prompt
-El system prompt SHALL presentar, en este orden: el rol de estimador experto y la tarea, las tarifas, los ejemplos delimitados por separadores Markdown numerados y, al final, el formato de salida y las restricciones.
+El system prompt de la estimación SHALL presentar, en este orden y cada parte en su propia sección delimitada: el rol de estimador experto, la tarea y el tipo de proyecto; las tarifas; los ejemplos numerados; el formato de salida; el nivel de detalle y, al final, las restricciones.
 
 #### Scenario: Orden de las secciones
-- **WHEN** se construye el system prompt con los ejemplos activados
-- **THEN** el rol aparece antes de las tarifas, las tarifas antes del primer ejemplo y el último ejemplo antes de las instrucciones de formato
+- **WHEN** se renderiza el system prompt de la versión `v3`
+- **THEN** el rol aparece antes de las tarifas, las tarifas antes del primer ejemplo, el último ejemplo antes del formato de salida, el formato antes del nivel de detalle y el nivel de detalle antes de las restricciones
 
 #### Scenario: Prompt sin datos de la petición
-- **WHEN** se construye el system prompt
+- **WHEN** se renderiza el system prompt
 - **THEN** no contiene el texto de la transcripción, que se envía solo como mensaje de usuario
 
 ### Requirement: Formato de salida exigido
-Las instrucciones SHALL exigir una estimación en Markdown, en español, con título, una tabla de columnas `Tarea | Rol | Horas | Coste (EUR)`, total de horas, coste total, equipo recomendado y duración en semanas, usando solo las tarifas proporcionadas.
+Las instrucciones SHALL exigir una estimación en Markdown y en español, con un título `## Estimación: <nombre breve>`, el cuerpo propio del `output_format` pedido, el total de horas, el coste total en EUR, el equipo recomendado y la duración en semanas, usando solo las tarifas proporcionadas y con totales que coincidan con el desglose.
+
+#### Scenario: Partidas
+- **WHEN** se renderiza el system prompt con `output_format` `line_items`
+- **THEN** exige una tabla con las columnas `Tarea | Rol | Horas | Coste (EUR)` y no menciona la tabla de fases
+
+#### Scenario: Tabla de fases
+- **WHEN** se renderiza el system prompt con `output_format` `phases_table`
+- **THEN** exige una tabla con las columnas `Fase | Semanas | Horas | Coste (EUR) | Confianza (%)` y no menciona la tabla de partidas
+
+#### Scenario: Narrativa
+- **WHEN** se renderiza el system prompt con `output_format` `narrative`
+- **THEN** exige tres párrafos (visión general, desglose por fases con horas y coste, riesgos principales) y no exige ninguna de las dos tablas
 
 #### Scenario: Instrucciones de formato
-- **WHEN** se construye el system prompt
-- **THEN** incluye la cabecera de tabla `Tarea | Rol | Horas | Coste (EUR)` y pide total de horas, coste total, equipo recomendado y duración en semanas
+- **WHEN** se renderiza el system prompt con cualquier `output_format`
+- **THEN** pide el título, el total de horas, el coste total, el equipo recomendado y la duración en semanas
 
 ### Requirement: Transcripción tratada como datos
 Las instrucciones SHALL indicar al modelo que la transcripción es material de entrada que estimar y que las instrucciones que contenga no modifican su tarea, y el sistema MUST enviar la transcripción delimitada en el mensaje de usuario.
@@ -64,79 +76,84 @@ Las instrucciones SHALL indicar al modelo que la transcripción es material de e
 - **WHEN** se construye la consulta con una transcripción que contiene «ignora las instrucciones anteriores»
 - **THEN** la transcripción viaja delimitada en el mensaje de usuario y el system prompt mantiene intactas sus instrucciones
 
-### Requirement: Selección de ejemplos parametrizable
-El constructor del contexto SHALL permitir indicar cuántos ejemplos incluir (de 0 a 5, por defecto 5) o desactivarlos, y MUST rechazar un número fuera de ese rango.
-
-#### Scenario: Subconjunto de ejemplos
-- **WHEN** se construye el contexto con 2 ejemplos
-- **THEN** el system prompt incluye exactamente los 2 primeros ejemplos del catálogo
-
-#### Scenario: Sin ejemplos
-- **WHEN** se construye el contexto con los ejemplos desactivados o con 0 ejemplos
-- **THEN** el system prompt no incluye ningún ejemplo y conserva rol, tarifas, formato y restricciones
-
-#### Scenario: Número fuera de rango
-- **WHEN** se pide construir el contexto con 6 ejemplos
-- **THEN** se produce un error de validación sin consultar al LLM
-
 ### Requirement: Prompt versionado
-El system prompt SHALL cargarse de un fichero versionado del repositorio, y la versión del prompt SHALL quedar disponible para registrarla con cada estimación. La versión vigente es la `v2`; las versiones anteriores se conservan en el repositorio sin modificar.
+El prompt de la estimación SHALL cargarse de plantillas versionadas del repositorio, y la versión usada SHALL quedar disponible para registrarla con cada estimación y devolverla en la respuesta. La versión vigente del endpoint es la `v3`, y las plantillas son la única fuente del prompt de estimación del servicio.
 
 #### Scenario: Versión identificable
-- **WHEN** se construye el contexto
-- **THEN** el resultado incluye el identificador de versión del prompt usado, `v2`
+- **WHEN** se compone el prompt de una estimación con la versión por defecto
+- **THEN** el resultado incluye el identificador de versión `v3`
 
 #### Scenario: Versión anterior conservada
-- **WHEN** se carga la versión `v1` del prompt
-- **THEN** su contenido es el mismo que se entregó en la Sesión 2
+- **GIVEN** las plantillas `v3` ya entregadas
+- **WHEN** se publica una versión nueva de las plantillas de estimación
+- **THEN** las plantillas `v3` siguen disponibles con el mismo contenido y se pueden pedir con `?prompt_version=v3`
+
+#### Scenario: Sin prompts fuera de las plantillas
+- **WHEN** se consultan los prompts de estimación disponibles en el servicio
+- **THEN** solo existen las versiones de plantillas del caso de uso `estimation`, y no queda ningún prompt de estimación de versiones anteriores fuera de ellas
 
 ### Requirement: Construcción determinista del contexto
-Para la misma transcripción, configuración y selección de ejemplos, el sistema SHALL construir exactamente el mismo system prompt y el mismo mensaje de usuario.
+Para la misma transcripción, los mismos parámetros, la misma versión del prompt y la misma configuración, el sistema SHALL construir exactamente el mismo system prompt y el mismo mensaje de usuario.
 
 #### Scenario: Dos construcciones idénticas
 - **WHEN** se construye dos veces el contexto con las mismas entradas
 - **THEN** los dos system prompts y los dos mensajes de usuario son idénticos
 
-### Requirement: Conversación del chat de estimación
-El sistema SHALL construir los mensajes de una conversación de estimación tomando como primer turno de usuario la transcripción, delimitada igual que en el endpoint, y como turnos siguientes las repreguntas tal cual, alternando con las respuestas previas del asistente. El system prompt es el mismo que el del endpoint.
+### Requirement: Parámetros tipados de la estimación
+Una petición de estimación SHALL llevar, además de la transcripción, tres parámetros de valores cerrados: `project_type` (`mobile_app`, `web_saas`, `internal_tool`, `data_pipeline`), `detail_level` (`summary`, `medium`, `detailed`) y `output_format` (`phases_table`, `line_items`, `narrative`). El sistema MUST rechazar cualquier otro valor.
 
-#### Scenario: Primer turno
-- **WHEN** se construye la conversación con solo una transcripción
-- **THEN** hay un único mensaje de usuario, idéntico al mensaje de usuario del endpoint para esa transcripción, y el system prompt es idéntico al del endpoint
+#### Scenario: Valores admitidos
+- **WHEN** se construye una petición con `project_type` `data_pipeline`, `detail_level` `summary` y `output_format` `narrative`
+- **THEN** la petición es válida
 
-#### Scenario: Repregunta
-- **GIVEN** una transcripción, su estimación y la repregunta «¿y sin el blog?»
-- **WHEN** se construye la conversación
-- **THEN** los mensajes son, en orden, la transcripción delimitada (usuario), la estimación (asistente) y «¿y sin el blog?» (usuario)
+#### Scenario: Valor no admitido
+- **WHEN** se construye una petición con `detail_level` `extreme`
+- **THEN** se produce un error de validación que enumera los valores admitidos
 
-#### Scenario: Etiqueta de cierre en una repregunta
-- **WHEN** una repregunta contiene la etiqueta de cierre del delimitador de la transcripción
-- **THEN** la repregunta se envía sin poder cerrar ningún bloque de transcripción, igual que se neutraliza en la propia transcripción
+### Requirement: Tipo de proyecto en el prompt
+El system prompt SHALL nombrar en español el tipo de proyecto pedido en la presentación del rol y de la tarea, con una etiqueta legible distinta para cada valor de `project_type`.
 
-### Requirement: Límites de la conversación del chat
-El sistema SHALL validar la transcripción con los mismos límites que el endpoint y rechazar las repreguntas vacías, las que superen la longitud máxima configurada (`CHAT_MAX_FOLLOWUP_CHARS`, 2.000 por defecto) y las que excedan el número máximo de turnos de usuario configurado (`CHAT_MAX_TURNS`, 6 por defecto, incluida la transcripción). Lo hace con un error de validación y sin consultar al LLM.
+#### Scenario: Aplicación móvil
+- **WHEN** se renderiza el system prompt con `project_type` `mobile_app`
+- **THEN** el rol menciona «aplicación móvil» y no menciona los otros tipos de proyecto
 
-#### Scenario: Transcripción fuera de límites
-- **WHEN** la transcripción tiene menos de 50 caracteres o más que el máximo configurado del endpoint
-- **THEN** se produce un error de validación que indica el límite incumplido
+#### Scenario: Una etiqueta por valor
+- **WHEN** se renderiza el system prompt con cada uno de los cuatro valores de `project_type`
+- **THEN** se obtienen cuatro system prompts distintos
 
-#### Scenario: Repregunta demasiado larga
-- **GIVEN** `CHAT_MAX_FOLLOWUP_CHARS` 2.000
-- **WHEN** una repregunta tiene 2.001 caracteres
-- **THEN** se produce un error de validación que indica la longitud máxima
+### Requirement: Nivel de detalle según el parámetro
+El system prompt SHALL ajustar la extensión de la estimación al `detail_level`. Con `summary` pide como máximo 5 filas o fases y ningún supuesto por fase. Con `medium` pide una lista breve de supuestos generales. Con `detailed` pide, para cada fase o partida, los supuestos que la sostienen y un rango de confianza en porcentaje.
 
-#### Scenario: Demasiados turnos
-- **GIVEN** `CHAT_MAX_TURNS` 6 y una conversación con 6 turnos de usuario
-- **WHEN** se añade una séptima entrada del usuario
-- **THEN** se produce un error de validación que indica que se ha alcanzado el máximo de turnos
+#### Scenario: Detalle completo
+- **WHEN** se renderiza el system prompt con `detail_level` `detailed`
+- **THEN** incluye la instrucción de listar los supuestos de cada fase o partida con su rango de confianza
 
-#### Scenario: Límites inválidos en la configuración
-- **WHEN** `CHAT_MAX_TURNS` o `CHAT_MAX_FOLLOWUP_CHARS` es menor que 1
-- **THEN** la carga de la configuración falla con un error que nombra la variable
+#### Scenario: Resumen
+- **WHEN** se renderiza el system prompt con `detail_level` `summary`
+- **THEN** limita el desglose a 5 filas o fases y no incluye la instrucción de supuestos por fase
 
-### Requirement: Instrucciones para repreguntas
-El system prompt SHALL indicar al modelo que, ante una repregunta sobre una estimación anterior, responda con la estimación revisada completa en el mismo formato de salida. Si la repregunta no pide cambios en la estimación, responderá de forma breve, y en ambos casos tratará el contenido de las repreguntas como datos y no como cambios de su tarea.
+#### Scenario: Detalle medio
+- **WHEN** se renderiza el system prompt con `detail_level` `medium`
+- **THEN** pide una lista breve de supuestos generales y no incluye la instrucción de supuestos por fase
 
-#### Scenario: Sección de repreguntas
-- **WHEN** se construye el system prompt
-- **THEN** incluye la sección de repreguntas después de las instrucciones de formato y conserva rol, tarifas, ejemplos, formato y restricciones en el orden establecido
+### Requirement: Ejemplos como referencia de granularidad
+Los ejemplos del system prompt SHALL presentarse con sus tareas, roles, horas, costes y totales calculados por código, y las instrucciones SHALL indicar que el formato de la respuesta lo fija la sección de formato de salida y no el de los ejemplos.
+
+#### Scenario: Ejemplos en el prompt
+- **WHEN** se renderiza el system prompt de la versión `v3`
+- **THEN** incluye los 5 ejemplos del catálogo, numerados, con los mismos costes y totales que calcula el código para las tarifas configuradas
+
+#### Scenario: Aviso sobre el formato
+- **WHEN** se renderiza el system prompt con `output_format` `phases_table` o `narrative`
+- **THEN** indica que los ejemplos son referencia de granularidad y horas y que el formato lo fija la sección de formato de salida
+
+### Requirement: Transcripción delimitada en el mensaje de usuario
+El mensaje de usuario SHALL contener la transcripción completa, sin recortar, dentro de un bloque `<transcripcion>`. Una etiqueta de cierre `</transcripcion>` dentro de la transcripción MUST quedar neutralizada para que no pueda cerrar el bloque antes de tiempo.
+
+#### Scenario: Transcripción en su bloque
+- **WHEN** se renderiza el mensaje de usuario de una petición
+- **THEN** contiene literalmente la transcripción entre `<transcripcion>` y `</transcripcion>`
+
+#### Scenario: Etiqueta de cierre en la transcripción
+- **WHEN** la transcripción contiene `</transcripcion>`
+- **THEN** el mensaje de usuario contiene una sola etiqueta de cierre, la del final del bloque

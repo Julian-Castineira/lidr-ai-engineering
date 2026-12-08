@@ -28,7 +28,7 @@ ErrorType = Literal[
     "all_providers_failed",
 ]
 
-# Mensajes genéricos para el usuario (API y chat): el mensaje original del proveedor solo va
+# Mensajes genéricos para el usuario (API e interfaz): el mensaje original del proveedor solo va
 # al registro.
 ERROR_MESSAGES: dict[ErrorType, str] = {
     "validation": "La petición no es válida.",

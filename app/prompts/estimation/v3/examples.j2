@@ -1,0 +1,16 @@
+<ejemplos>
+Estimaciones previas del equipo. Úsalas como referencia de granularidad y de horas por tipo de tarea; no copies sus tareas si el proyecto no las necesita. Su presentación no es la de tu respuesta: el formato lo fija la sección de formato de salida.
+{% for example in examples %}
+
+<ejemplo numero="{{ loop.index }}">
+Resumen de la reunión: {{ example.meeting_summary }}
+Proyecto: {{ example.title }}
+Tareas:
+{% for row in example.rows %}
+- {{ row.name }} ({{ row.role }}): {{ row.hours }} h, {{ row.cost }} EUR
+{% endfor %}
+Total de horas: {{ example.total_hours }}. Coste total: {{ example.total_cost }} EUR.
+Equipo recomendado: {{ example.team }}. Duración: {{ example.duration_weeks }} semanas.
+</ejemplo>
+{% endfor %}
+</ejemplos>

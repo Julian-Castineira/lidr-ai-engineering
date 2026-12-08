@@ -1,12 +1,14 @@
 [project]
 name = "lidr-ai-engineering"
-version = "0.3.0"
+version = "0.4.0"
 description = "Aplicación evolutiva del Máster AI Engineering (LIDR)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.14.0",
     "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
     "litellm==1.111.1",
     "pydantic-settings>=2.16.3",
     "redis>=8.2.0",

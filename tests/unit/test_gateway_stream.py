@@ -6,7 +6,13 @@ from structlog.testing import capture_logs
 from app.config import Settings
 from app.services.llm_gateway import GatewayStream, LLMGateway
 from app.services.schemas import ChatMessage, QueryError, QueryResult
-from tests.conftest import FakeLiteLLM, LiteStream, make_litellm_error, make_stream_chunks
+from tests.conftest import (
+    ClosableLiteStream,
+    FakeLiteLLM,
+    LiteStream,
+    make_litellm_error,
+    make_stream_chunks,
+)
 
 PRIMARY = "anthropic/claude-haiku-5-5"
 BACKUP = "gemini/gemini-3.5-flash-lite"
@@ -52,6 +58,19 @@ def test_result_is_none_until_consumed(settings: Settings) -> None:
     assert text_stream.result is None
     list(iterator)
     assert isinstance(text_stream.result, QueryResult)
+
+
+def test_closing_early_closes_the_provider_stream(settings: Settings) -> None:
+    provider = ClosableLiteStream(make_stream_chunks(["Hola", " mundo", " y más"]))
+    text_stream = stream(settings, FakeLiteLLM({PRIMARY: [provider]}))
+
+    fragments = iter(text_stream)
+    assert next(fragments) == "Hola"
+    fragments.close()  # type: ignore[attr-defined]
+
+    assert provider.closed
+    assert provider.consumed == 1
+    assert text_stream.result is None
 
 
 def test_fallback_before_the_first_chunk(settings: Settings) -> None:
