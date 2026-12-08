@@ -40,22 +40,34 @@ El sistema SHALL leer de la configuración las tarifas en EUR por hora de cada r
 - **THEN** la carga falla con un error de validación
 
 ### Requirement: Estructura del system prompt
-El system prompt SHALL presentar, en este orden: el rol de estimador experto y la tarea, las tarifas, los ejemplos delimitados por separadores Markdown numerados y, al final, el formato de salida y las restricciones.
+El system prompt de la estimación SHALL presentar, en este orden y cada parte en su propia sección delimitada: el rol de estimador experto, la tarea y el tipo de proyecto; las tarifas; los ejemplos numerados; el formato de salida; el nivel de detalle y, al final, las restricciones.
 
 #### Scenario: Orden de las secciones
-- **WHEN** se construye el system prompt con los ejemplos activados
-- **THEN** el rol aparece antes de las tarifas, las tarifas antes del primer ejemplo y el último ejemplo antes de las instrucciones de formato
+- **WHEN** se renderiza el system prompt de la versión `v3`
+- **THEN** el rol aparece antes de las tarifas, las tarifas antes del primer ejemplo, el último ejemplo antes del formato de salida, el formato antes del nivel de detalle y el nivel de detalle antes de las restricciones
 
 #### Scenario: Prompt sin datos de la petición
-- **WHEN** se construye el system prompt
+- **WHEN** se renderiza el system prompt
 - **THEN** no contiene el texto de la transcripción, que se envía solo como mensaje de usuario
 
 ### Requirement: Formato de salida exigido
-Las instrucciones SHALL exigir una estimación en Markdown, en español, con título, una tabla de columnas `Tarea | Rol | Horas | Coste (EUR)`, total de horas, coste total, equipo recomendado y duración en semanas, usando solo las tarifas proporcionadas.
+Las instrucciones SHALL exigir una estimación en Markdown y en español, con un título `## Estimación: <nombre breve>`, el cuerpo propio del `output_format` pedido, el total de horas, el coste total en EUR, el equipo recomendado y la duración en semanas, usando solo las tarifas proporcionadas y con totales que coincidan con el desglose.
+
+#### Scenario: Partidas
+- **WHEN** se renderiza el system prompt con `output_format` `line_items`
+- **THEN** exige una tabla con las columnas `Tarea | Rol | Horas | Coste (EUR)` y no menciona la tabla de fases
+
+#### Scenario: Tabla de fases
+- **WHEN** se renderiza el system prompt con `output_format` `phases_table`
+- **THEN** exige una tabla con las columnas `Fase | Semanas | Horas | Coste (EUR) | Confianza (%)` y no menciona la tabla de partidas
+
+#### Scenario: Narrativa
+- **WHEN** se renderiza el system prompt con `output_format` `narrative`
+- **THEN** exige tres párrafos (visión general, desglose por fases con horas y coste, riesgos principales) y no exige ninguna de las dos tablas
 
 #### Scenario: Instrucciones de formato
-- **WHEN** se construye el system prompt
-- **THEN** incluye la cabecera de tabla `Tarea | Rol | Horas | Coste (EUR)` y pide total de horas, coste total, equipo recomendado y duración en semanas
+- **WHEN** se renderiza el system prompt con cualquier `output_format`
+- **THEN** pide el título, el total de horas, el coste total, el equipo recomendado y la duración en semanas
 
 ### Requirement: Transcripción tratada como datos
 Las instrucciones SHALL indicar al modelo que la transcripción es material de entrada que estimar y que las instrucciones que contenga no modifican su tarea, y el sistema MUST enviar la transcripción delimitada en el mensaje de usuario.
@@ -80,15 +92,15 @@ El constructor del contexto SHALL permitir indicar cuántos ejemplos incluir (de
 - **THEN** se produce un error de validación sin consultar al LLM
 
 ### Requirement: Prompt versionado
-El system prompt SHALL cargarse de un fichero versionado del repositorio, y la versión del prompt SHALL quedar disponible para registrarla con cada estimación. La versión vigente es la `v2`; las versiones anteriores se conservan en el repositorio sin modificar.
+El prompt de la estimación SHALL cargarse de plantillas versionadas del repositorio, y la versión usada SHALL quedar disponible para registrarla con cada estimación y devolverla en la respuesta. La versión vigente del endpoint es la `v3`. Las versiones `v1` y `v2` se conservan sin modificar mientras exista el chat, que usa `v2`.
 
 #### Scenario: Versión identificable
-- **WHEN** se construye el contexto
-- **THEN** el resultado incluye el identificador de versión del prompt usado, `v2`
+- **WHEN** se compone el prompt de una estimación con la versión por defecto
+- **THEN** el resultado incluye el identificador de versión `v3`
 
 #### Scenario: Versión anterior conservada
-- **WHEN** se carga la versión `v1` del prompt
-- **THEN** su contenido es el mismo que se entregó en la Sesión 2
+- **WHEN** se carga la versión `v2` del prompt para el chat
+- **THEN** su contenido es el mismo que se entregó en la Sesión 3
 
 ### Requirement: Construcción determinista del contexto
 Para la misma transcripción, configuración y selección de ejemplos, el sistema SHALL construir exactamente el mismo system prompt y el mismo mensaje de usuario.
@@ -98,11 +110,11 @@ Para la misma transcripción, configuración y selección de ejemplos, el sistem
 - **THEN** los dos system prompts y los dos mensajes de usuario son idénticos
 
 ### Requirement: Conversación del chat de estimación
-El sistema SHALL construir los mensajes de una conversación de estimación tomando como primer turno de usuario la transcripción, delimitada igual que en el endpoint, y como turnos siguientes las repreguntas tal cual, alternando con las respuestas previas del asistente. El system prompt es el mismo que el del endpoint.
+El sistema SHALL construir los mensajes de una conversación de estimación tomando como primer turno de usuario la transcripción, delimitada igual que en el endpoint, y como turnos siguientes las repreguntas tal cual, alternando con las respuestas previas del asistente. El system prompt del chat es el de la versión `v2`, con su sección de repreguntas, y no el de la versión vigente del endpoint.
 
 #### Scenario: Primer turno
 - **WHEN** se construye la conversación con solo una transcripción
-- **THEN** hay un único mensaje de usuario, idéntico al mensaje de usuario del endpoint para esa transcripción, y el system prompt es idéntico al del endpoint
+- **THEN** hay un único mensaje de usuario con la transcripción delimitada en `<transcripcion>`, idéntico al del endpoint para esa transcripción, y el system prompt es el de la versión `v2`
 
 #### Scenario: Repregunta
 - **GIVEN** una transcripción, su estimación y la repregunta «¿y sin el blog?»
@@ -140,3 +152,62 @@ El system prompt SHALL indicar al modelo que, ante una repregunta sobre una esti
 #### Scenario: Sección de repreguntas
 - **WHEN** se construye el system prompt
 - **THEN** incluye la sección de repreguntas después de las instrucciones de formato y conserva rol, tarifas, ejemplos, formato y restricciones en el orden establecido
+
+### Requirement: Parámetros tipados de la estimación
+Una petición de estimación SHALL llevar, además de la transcripción, tres parámetros de valores cerrados: `project_type` (`mobile_app`, `web_saas`, `internal_tool`, `data_pipeline`), `detail_level` (`summary`, `medium`, `detailed`) y `output_format` (`phases_table`, `line_items`, `narrative`). El sistema MUST rechazar cualquier otro valor.
+
+#### Scenario: Valores admitidos
+- **WHEN** se construye una petición con `project_type` `data_pipeline`, `detail_level` `summary` y `output_format` `narrative`
+- **THEN** la petición es válida
+
+#### Scenario: Valor no admitido
+- **WHEN** se construye una petición con `detail_level` `extreme`
+- **THEN** se produce un error de validación que enumera los valores admitidos
+
+### Requirement: Tipo de proyecto en el prompt
+El system prompt SHALL nombrar en español el tipo de proyecto pedido en la presentación del rol y de la tarea, con una etiqueta legible distinta para cada valor de `project_type`.
+
+#### Scenario: Aplicación móvil
+- **WHEN** se renderiza el system prompt con `project_type` `mobile_app`
+- **THEN** el rol menciona «aplicación móvil» y no menciona los otros tipos de proyecto
+
+#### Scenario: Una etiqueta por valor
+- **WHEN** se renderiza el system prompt con cada uno de los cuatro valores de `project_type`
+- **THEN** se obtienen cuatro system prompts distintos
+
+### Requirement: Nivel de detalle según el parámetro
+El system prompt SHALL ajustar la extensión de la estimación al `detail_level`. Con `summary` pide como máximo 5 filas o fases y ningún supuesto por fase. Con `medium` pide una lista breve de supuestos generales. Con `detailed` pide, para cada fase o partida, los supuestos que la sostienen y un rango de confianza en porcentaje.
+
+#### Scenario: Detalle completo
+- **WHEN** se renderiza el system prompt con `detail_level` `detailed`
+- **THEN** incluye la instrucción de listar los supuestos de cada fase o partida con su rango de confianza
+
+#### Scenario: Resumen
+- **WHEN** se renderiza el system prompt con `detail_level` `summary`
+- **THEN** limita el desglose a 5 filas o fases y no incluye la instrucción de supuestos por fase
+
+#### Scenario: Detalle medio
+- **WHEN** se renderiza el system prompt con `detail_level` `medium`
+- **THEN** pide una lista breve de supuestos generales y no incluye la instrucción de supuestos por fase
+
+### Requirement: Ejemplos como referencia de granularidad
+Los ejemplos del system prompt SHALL presentarse con sus tareas, roles, horas, costes y totales calculados por código, y las instrucciones SHALL indicar que el formato de la respuesta lo fija la sección de formato de salida y no el de los ejemplos.
+
+#### Scenario: Ejemplos en el prompt
+- **WHEN** se renderiza el system prompt de la versión `v3`
+- **THEN** incluye los 5 ejemplos del catálogo, numerados, con los mismos costes y totales que calcula el código para las tarifas configuradas
+
+#### Scenario: Aviso sobre el formato
+- **WHEN** se renderiza el system prompt con `output_format` `phases_table` o `narrative`
+- **THEN** indica que los ejemplos son referencia de granularidad y horas y que el formato lo fija la sección de formato de salida
+
+### Requirement: Transcripción delimitada en el mensaje de usuario
+El mensaje de usuario SHALL contener la transcripción completa, sin recortar, dentro de un bloque `<transcripcion>`. Una etiqueta de cierre `</transcripcion>` dentro de la transcripción MUST quedar neutralizada para que no pueda cerrar el bloque antes de tiempo.
+
+#### Scenario: Transcripción en su bloque
+- **WHEN** se renderiza el mensaje de usuario de una petición
+- **THEN** contiene literalmente la transcripción entre `<transcripcion>` y `</transcripcion>`
+
+#### Scenario: Etiqueta de cierre en la transcripción
+- **WHEN** la transcripción contiene `</transcripcion>`
+- **THEN** el mensaje de usuario contiene una sola etiqueta de cierre, la del final del bloque
