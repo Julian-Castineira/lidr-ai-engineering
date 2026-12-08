@@ -31,7 +31,7 @@
 
 ## 3. Cliente HTTP de la interfaz
 
-- [ ] 3.1 Crear el paquete `app/ui/` y `tests/unit/ui/` (con `__init__.py`). Escribir `tests/unit/ui/test_estimation_client.py` con `httpx.MockTransport` y verificar que falla:
+- [x] 3.1 Crear el paquete `app/ui/` y `tests/unit/ui/` (con `__init__.py`). Escribir `tests/unit/ui/test_estimation_client.py` con `httpx.MockTransport` y verificar que falla:
   - el cuerpo enviado tiene la transcripción y los tres valores del contrato, la cabecera `X-Request-ID` es la indicada y la ruta es la del streaming;
   - un stream con varios `delta` (incluidos saltos de línea y comillas) y un `done` produce los fragmentos en orden y deja un `EstimationSuccess` con la `EstimationResponse` y el `request_id` de la cabecera;
   - un `error` antes o a mitad del texto deja `service` con el mensaje tal cual;
@@ -41,7 +41,7 @@
   - `httpx.ConnectError` da `unreachable`, y el mensaje contiene la URL y el comando de uvicorn;
   - `httpx.ReadTimeout` y el plazo total superado dan `timeout`, y el mensaje contiene los segundos;
   - las tres tablas de etiquetas cubren exactamente los miembros de `ProjectType`, `DetailLevel` y `OutputFormat`.
-- [ ] 3.2 Implementar `app/ui/estimation_client.py` (decisiones 1, 2, 3 y 4) y verificar que pasan los tests de 3.1, `ruff` y `mypy`.
+- [x] 3.2 Implementar `app/ui/estimation_client.py` (decisiones 1, 2, 3 y 4) y verificar que pasan los tests de 3.1, `ruff` y `mypy`.
 
 ## 4. Formulario de Streamlit
 
