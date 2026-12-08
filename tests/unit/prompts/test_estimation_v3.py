@@ -6,13 +6,19 @@ bien con este prompt lo comprueban la prueba `live` y la revisión manual de la 
 
 import hashlib
 import itertools
+import re
 from typing import Any
 
 import pytest
 
 from app.config import Settings
 from app.context.examples import ESTIMATION_EXAMPLES, example_view, load_examples
-from app.prompts.loader import render_estimation_prompt
+from app.prompts.loader import (
+    ESTIMATION_USE_CASE,
+    PROMPTS_DIR,
+    PromptLoader,
+    render_estimation_prompt,
+)
 from app.schemas.estimation import DetailLevel, EstimationRequest, OutputFormat, ProjectType
 
 TRANSCRIPTION = (
@@ -282,3 +288,25 @@ def test_v3_system_prompt_is_frozen(settings: Settings) -> None:
     system, _ = render(settings)
 
     assert hashlib.sha256(system.encode("utf-8")).hexdigest() == V3_SYSTEM_SHA256
+
+
+TEMPLATE_PATH = re.compile(r"^[a-z_]+/v[1-9][0-9]*/(system|user|examples)\.j2$")
+
+
+def test_templates_are_the_only_estimation_prompts() -> None:
+    """Fuera de `<caso>/vN/{system,user,examples}.j2` no queda ningún prompt (p. ej. `.md`)."""
+    stray = [
+        path.relative_to(PROMPTS_DIR).as_posix()
+        for path in PROMPTS_DIR.rglob("*")
+        if path.is_file()
+        and path.suffix not in (".py", ".pyc")
+        and not TEMPLATE_PATH.match(path.relative_to(PROMPTS_DIR).as_posix())
+    ]
+    assert stray == []
+    folders = sorted(
+        path.name for path in (PROMPTS_DIR / ESTIMATION_USE_CASE).iterdir() if path.is_dir()
+    )
+    versions = PromptLoader().available_versions(ESTIMATION_USE_CASE)
+    # Toda carpeta de versión está completa (las tres plantillas) y la vigente está entre ellas.
+    assert sorted(versions) == folders
+    assert "v3" in versions
