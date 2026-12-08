@@ -31,8 +31,9 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── schemas/           # Contratos HTTP (petición y respuesta)
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Plantillas Jinja2 versionadas (<caso>/vN/*.j2) y su loader
-│   └── services/          # Lógica; llm_gateway.py (LiteLLM con fallback) y llm_service.py (SDK)
-├── streamlit_app.py       # Interfaz de chat del estimador (Streamlit)
+│   ├── services/          # Lógica; llm_gateway.py (LiteLLM con fallback) y llm_service.py (SDK)
+│   └── ui/                # Cliente HTTP (httpx, SSE) de la interfaz contra el servicio
+├── streamlit_app.py       # Interfaz del estimador (Streamlit): formulario sobre la API
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
 │   ├── unit/              # Tests sin red ni API key (LLM simulado)
@@ -46,7 +47,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn, Streamlit, LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Jinja2 3.1 (plantillas de prompts), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn (con Server-Sent Events), Streamlit, httpx (cliente de la interfaz), LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Jinja2 3.1 (plantillas de prompts), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -77,7 +78,7 @@ uv run mypy app experiments streamlit_app.py
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # Anthropic, Gemini, fallback real y una estimación
+uv run pytest -m live                         # Anthropic, Gemini, fallback real y estimaciones (tres formatos y streaming)
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -111,8 +112,17 @@ La petición lleva, además de la transcripción (50 a `ESTIMATION_MAX_TRANSCRIP
 |---|---|
 | `GET /health` | `{status, version, environment}` |
 | `POST /api/v1/estimate[?prompt_version=vN]` | `{estimation, model, provider, fallback_used, cache_hit, prompt_version, usage{input_tokens, output_tokens, total_tokens}, finish_reason, latency_ms, cost_usd, created_at}` |
+| `POST /api/v1/estimate/stream[?prompt_version=vN]` | `text/event-stream`: eventos `delta` (fragmento de texto), y al final `done` (la misma respuesta que `/estimate`) o `error` (`{error_type, message}`) |
 
 Errores: 422 (petición inválida, versión de prompt inexistente o negativa del modelo), 502 (fallo del proveedor), 503 (límite de peticiones, configuración o `all_providers_failed`) y 504 (timeout), con cuerpo `{"detail": {"error_type", "message"}}`. Todas las respuestas llevan la cabecera `X-Request-ID`.
+
+En el endpoint en streaming, la validación (422) se hace antes de abrir el stream; un fallo del proveedor después llega como evento `error`, porque la respuesta ya empezó con 200. Si el cliente corta la conexión, el servicio abandona la llamada al proveedor, registra `estimation_cancelled` y no guarda nada en caché:
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/api/v1/estimate/stream \
+  -H "Content-Type: application/json" \
+  -d '{"transcription": "Cliente: necesitamos una landing para captar alumnos conectada a HubSpot y un blog para publicar noticias dos veces al mes.", "project_type": "web_saas", "detail_level": "medium", "output_format": "line_items"}'
+```
 
 ### Plantillas de prompts
 
@@ -124,11 +134,9 @@ El prompt del endpoint se compone con plantillas [Jinja2](https://jinja.palletsp
 
 `app/prompts/loader.py` las renderiza con `StrictUndefined` (una variable que falta es un error, no un texto vacío). Solo acepta versiones con forma `vN` que existan como carpeta con los tres ficheros, lo que impide el path traversal. La versión por defecto es `ESTIMATION_PROMPT_VERSION` (`v3`), que se valida al arrancar; `?prompt_version=vN` permite comparar versiones por petición. Cada render registra el evento `prompt_rendered` con la versión y el SHA-256 del system prompt, nunca su contenido. Para crear una versión nueva, copia la carpeta a `vN+1`, edítala y pruébala con `?prompt_version` antes de cambiar el valor por defecto.
 
-El chat de Streamlit usa todavía el prompt `v2` (`estimation_system.v2.md`, con su sección de repreguntas).
-
 ### Proveedores y fallback
 
-El endpoint y el chat llaman al LLM a través de una pasarela (`app/services/llm_gateway.py`) que usa [LiteLLM](https://docs.litellm.ai/) como interfaz común para Anthropic y Google Gemini.
+Los dos endpoints de estimación llaman al LLM a través de una pasarela (`app/services/llm_gateway.py`) que usa [LiteLLM](https://docs.litellm.ai/) como interfaz común para Anthropic y Google Gemini.
 
 La cadena de modelos se configura en `.env`:
 - **Principal:** `LLM_PROVIDER` + `LLM_MODEL`, por defecto `anthropic` / `claude-haiku-5-5`.
@@ -160,7 +168,7 @@ Una petición idéntica a otra reciente se sirve desde una caché exact-match, s
 
 **Dónde se guarda:**
 - Por defecto, en la memoria del proceso: `CACHE_MAX_ENTRIES` entradas, con caducidad `CACHE_TTL_S` (24 h).
-- Para compartirla entre el servicio y el chat, y entre reinicios, en Redis:
+- Para compartirla entre varios procesos del servicio, y entre reinicios, en Redis:
 
   ```bash
   docker compose up -d redis                 # Redis 8.12 en 127.0.0.1:6379, sin persistencia en disco
@@ -181,7 +189,7 @@ Los registros son eventos estructurados ([structlog](https://www.structlog.org/)
 - **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
 - **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones.
 
-**Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. En el chat, cada mensaje enviado lleva el suyo.
+**Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. La interfaz de Streamlit envía uno nuevo con cada estimación y lo muestra en la barra lateral.
 
 | Evento | Cuándo | Campos principales |
 |---|---|---|
@@ -190,29 +198,33 @@ Los registros son eventos estructurados ([structlog](https://www.structlog.org/)
 | `llm_call_failed` (WARNING) | Intento fallido | `provider`, `model`, `attempt`, `error_type`, `status_code`, `action` (`retry`, `rotate` o `propagate`) |
 | `llm_cache_hit` / `llm_cache_store` / `llm_cache_unavailable` | Caché de respuestas | `key` (8 caracteres), `backend`, `provider`, `model` |
 | `prompt_rendered` | Plantillas del endpoint renderizadas | `template`, `prompt_version`, `system_sha256` |
-| `estimation_completed` / `estimation_failed` | Fin de una estimación del endpoint | métricas de la respuesta, `cache_hit`, `prompt_version` o `error_type` |
-| `estimation_chat_completed` / `estimation_chat_failed` | Fin de un turno del chat | las mismas métricas y `turn` |
+| `estimation_completed` / `estimation_failed` | Fin de una estimación | métricas de la respuesta, `cache_hit`, `prompt_version` o `error_type`, y `streaming` |
+| `estimation_cancelled` | El cliente cortó el stream antes del final | `prompt_version` |
 
 Ejemplo: seguir una petición de principio a fin.
 
 ```bash
 APP_ENV=production uv run uvicorn app.main:app 2> app.log
 curl -s -X POST http://127.0.0.1:8000/api/v1/estimate -H "X-Request-ID: demo-1" \
-  -H "Content-Type: application/json" \n  -d '{"transcription": "...", "project_type": "web_saas", "detail_level": "medium", "output_format": "line_items"}'
+  -H "Content-Type: application/json" \
+  -d '{"transcription": "...", "project_type": "web_saas", "detail_level": "medium", "output_format": "line_items"}'
 jq -c 'select(.request_id == "demo-1") | {event, provider, model, latency_ms, cost_usd, cache_hit}' app.log
 ```
 
 **Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas ni claves. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `prompt`, `system` o `estimation` se sustituye por `[REDACTED]`.
 
-### Interfaz de chat (Streamlit)
+### Interfaz de estimación (Streamlit)
+
+La interfaz es un cliente más de la API: necesita el servicio levantado.
 
 ```bash
-uv run streamlit run streamlit_app.py         # abre http://localhost:8501
+uv run uvicorn app.main:app                   # terminal 1: el servicio
+uv run streamlit run streamlit_app.py         # terminal 2: abre http://localhost:8501
 ```
 
-Pega la transcripción de una reunión y la estimación aparece en streaming; después puedes hacer repreguntas («¿y sin el blog?»), que se envían con el historial completo. La barra lateral muestra el system prompt, las estimaciones de ejemplo del contexto y las métricas de la última llamada (proveedor, modelo, uso de respaldo, tokens, latencia, coste y motivo de finalización). La interfaz usa la misma pasarela que el endpoint, con el prompt `v2` del chat, sin necesidad de levantar FastAPI, y lee las API keys de `.env`.
+Pega la transcripción, elige el tipo de proyecto, el nivel de detalle y el formato de salida, y pulsa «Estimar». El formulario llama a `POST /api/v1/estimate/stream` y la estimación se pinta a medida que llega. La barra lateral muestra las métricas de la última estimación: proveedor, modelo, uso de respaldo o de la caché, versión del prompt, motivo de finalización, tokens, latencia, coste y el `Request ID` para buscarla en los registros del servicio.
 
-Cada repregunta reenvía el system prompt y el historial, así que el coste crece por turno. `CHAT_MAX_TURNS` (6 por defecto) y `CHAT_MAX_FOLLOWUP_CHARS` (2.000) lo acotan: una conversación completa cuesta menos de 0,02 USD.
+La interfaz no importa la pasarela ni necesita API keys. Se configura con `ESTIMATION_API_URL` (por defecto `http://127.0.0.1:8000`) y `ESTIMATION_API_TIMEOUT_S` (180 s por estimación completa). Si el servicio no responde, la interfaz dice cómo levantarlo; si se agota el plazo, corta la conexión y el servicio abandona la llamada al proveedor. Cada estimación cuesta unos 0,001 USD con Haiku.
 
 La memoria de cada entrega indica cómo probar lo añadido en esa sesión.
 

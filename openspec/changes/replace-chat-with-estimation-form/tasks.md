@@ -70,13 +70,13 @@
 
 ## 6. Prueba live y documentación
 
-- [ ] 6.1 Añadir a `tests/live/test_estimate_live.py` una estimación real por `POST /api/v1/estimate/stream` (formato `line_items`, sin caché) que compruebe:
+- [x] 6.1 Añadir a `tests/live/test_estimate_live.py` una estimación real por `POST /api/v1/estimate/stream` (formato `line_items`, sin caché) que compruebe:
   - varios `delta`;
   - un `done` con `cache_hit` falso;
   - que la concatenación coincide con `estimation`.
 
   Ejecutarla (unos 0,0015 USD) y anotar latencia, tokens y coste.
-- [ ] 6.2 Actualizar el README:
+- [x] 6.2 Actualizar el README:
   - la tabla de endpoints, con `POST /api/v1/estimate/stream`, sus eventos y un ejemplo con `curl -N`;
   - la sección de la interfaz, que pasa a «Interfaz de estimación (Streamlit)» y explica que necesita el servicio levantado, con los dos comandos, sus controles y sus métricas;
   - las variables `ESTIMATION_API_*`;
