@@ -74,24 +74,24 @@
 
 ## 7. Documentación
 
-- [ ] 7.1 Actualizar el README y verificar que el `curl` documentado funciona contra el servicio levantado:
+- [x] 7.1 Actualizar el README y verificar que el `curl` documentado funciona contra el servicio levantado:
   - el ejemplo de `curl` con los tres parámetros;
   - la tabla de endpoints con `prompt_version` en la respuesta y el query param;
   - una sección de plantillas de prompts (estructura, versiones, `ESTIMATION_PROMPT_VERSION`, evento `prompt_rendered`);
   - el stack (Jinja2).
-- [ ] 7.2 Actualizar `CLAUDE.md` (`app/prompts/` con `loader.py` y `<caso>/vN/*.j2`) y el `context` de `openspec/config.yaml` (plantillas Jinja2, versión vigente `v3`, `v2` solo para el chat hasta su sustitución, jinja2 en el stack) y verificar que no quedan referencias a `nombre.vN.md` como mecanismo vigente del endpoint.
+- [x] 7.2 Actualizar `CLAUDE.md` (`app/prompts/` con `loader.py` y `<caso>/vN/*.j2`) y el `context` de `openspec/config.yaml` (plantillas Jinja2, versión vigente `v3`, `v2` solo para el chat hasta su sustitución, jinja2 en el stack) y verificar que no quedan referencias a `nombre.vN.md` como mecanismo vigente del endpoint.
 
 ## 8. Verificación final
 
-- [ ] 8.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py` y verificar que todo pasa sin regresiones. Anotar el número de tests antes y después.
-- [ ] 8.2 Levantar `uv run uvicorn app.main:app` y comprobar a mano:
+- [x] 8.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py` y verificar que todo pasa sin regresiones. Anotar el número de tests antes y después.
+- [x] 8.2 Levantar `uv run uvicorn app.main:app` y comprobar a mano:
   - `/docs` muestra los enums y `prompt_version`;
   - una estimación real por cada `output_format` con la misma transcripción ficticia;
   - una petición con `?prompt_version=v99` da 422;
   - el registro muestra `prompt_rendered` y `estimation_completed` con `prompt_version` `v3` y sin contenido.
 
   Anotar las cifras para la memoria de la sesión.
-- [ ] 8.3 Arrancar `uv run streamlit run streamlit_app.py` y comprobar que el chat sigue funcionando con `v2` (una estimación y una repregunta).
+- [x] 8.3 Arrancar `uv run streamlit run streamlit_app.py` y comprobar que el chat sigue funcionando con `v2` (una estimación y una repregunta).
 
 ## Workflow follow-up
 
