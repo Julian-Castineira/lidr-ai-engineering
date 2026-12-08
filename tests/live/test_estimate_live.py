@@ -1,5 +1,6 @@
 """Estimación real de extremo a extremo (con coste). Solo se ejecuta con `pytest -m live`."""
 
+import json
 import re
 
 import pytest
@@ -73,4 +74,45 @@ def test_real_estimation_end_to_end(output_format: str) -> None:
         f"\n{output_format}: {body['latency_ms']:.0f} ms, "
         f"{body['usage']['input_tokens']} in / {body['usage']['output_tokens']} out, "
         f"{body['cost_usd']:.5f} USD, {body['model']}"
+    )
+
+
+def test_real_streaming_estimation() -> None:
+    settings = Settings().model_copy(update={"cache_enabled": False})
+    if settings.anthropic_api_key is None:
+        pytest.skip("ANTHROPIC_API_KEY no configurada")
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    payload = {
+        "transcription": TRANSCRIPTION,
+        "project_type": "web_saas",
+        "detail_level": "medium",
+        "output_format": "line_items",
+    }
+    try:
+        with TestClient(app) as client:
+            response = client.post("/api/v1/estimate/stream", json=payload)
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    events = []
+    for block in response.text.split("\n\n"):
+        fields = dict(
+            line.split(": ", 1) for line in block.splitlines() if line and not line.startswith(":")
+        )
+        if "event" in fields:
+            events.append((fields["event"], json.loads(fields["data"])))
+    names = [name for name, _ in events]
+    assert names.count("delta") > 1
+    assert names[-1] == "done"
+    done = events[-1][1]
+    assert done["cache_hit"] is False
+    assert done["prompt_version"] == "v3"
+    assert "".join(data for name, data in events if name == "delta") == done["estimation"]
+    assert LINE_ITEMS_HEADER.search(done["estimation"])
+    print(
+        f"\nstream line_items: {names.count('delta')} deltas, {done['latency_ms']:.0f} ms, "
+        f"{done['usage']['input_tokens']} in / {done['usage']['output_tokens']} out, "
+        f"{done['cost_usd']:.5f} USD, {done['model']}"
     )
