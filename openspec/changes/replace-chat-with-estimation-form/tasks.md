@@ -2,7 +2,7 @@
 
 ## 1. Dependencia y configuración
 
-- [ ] 1.1 Ejecutar `uv add "httpx>=0.29.0"` y comprobar:
+- [x] 1.1 Ejecutar `uv add "httpx>=0.29.0"` y comprobar:
   - `httpx` aparece como dependencia directa en `pyproject.toml`;
   - `uv.lock` no cambia otras versiones;
   - `uv run pytest` sigue en verde (línea base: 504 tests).
