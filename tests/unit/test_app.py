@@ -68,7 +68,7 @@ def test_openapi_and_docs(use_settings: Callable[[Callable[[], Settings]], None]
     assert schema["info"]["title"] == "Estimador CAG"
     assert schema["info"]["version"] == __version__
     assert schema["info"]["description"]
-    assert set(schema["paths"]) == {"/api/v1/estimate", "/health"}
+    assert set(schema["paths"]) == {"/api/v1/estimate", "/api/v1/estimate/stream", "/health"}
     operation = schema["paths"]["/api/v1/estimate"]["post"]
     assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "EstimationRequest"

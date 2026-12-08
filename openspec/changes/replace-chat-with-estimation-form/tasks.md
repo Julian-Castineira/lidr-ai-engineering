@@ -15,7 +15,7 @@
 
 ## 2. Endpoint de estimación en streaming
 
-- [ ] 2.1 Escribir `tests/unit/test_estimate_stream_endpoint.py` con `FakeLiteLLM` en modo stream, sin red, y verificar que falla:
+- [x] 2.1 Escribir `tests/unit/test_estimate_stream_endpoint.py` con `FakeLiteLLM` en modo stream, sin red, y verificar que falla:
   - 200 con `text/event-stream`, los eventos `delta` en orden y un `done` cuya `estimation` es la concatenación y que valida como `EstimationResponse` con `prompt_version` `v3`;
   - un cuerpo sin `project_type`, una transcripción demasiado larga y `?prompt_version=v99` dan 422 con el mismo cuerpo que `POST /api/v1/estimate`, sin llamar al LLM;
   - todos los proveedores fallan antes del texto: un único evento `error` con `all_providers_failed`, sin `delta` ni `done`;
@@ -24,7 +24,7 @@
   - con `capture_logs`, un único `estimation_completed` o `estimation_failed` con los campos de `estimate` y `streaming=True`, sin transcripción ni estimación;
   - el `X-Request-ID` enviado vuelve en la respuesta y está en los eventos registrados;
   - OpenAPI incluye el endpoint con `prompt_version` y `text/event-stream`.
-- [ ] 2.2 Implementar `stream_estimate` en `app/services/estimation_service.py`, las dependencias de validación compartidas y el endpoint en `app/routers/estimations.py` (diseño, decisión 9). Verificar:
+- [x] 2.2 Implementar `stream_estimate` en `app/services/estimation_service.py`, las dependencias de validación compartidas y el endpoint en `app/routers/estimations.py` (diseño, decisión 9). Verificar:
   - que pasan los tests de 2.1;
   - que los de `test_estimate_endpoint.py` siguen en verde sin cambios;
   - `ruff` y `mypy`.

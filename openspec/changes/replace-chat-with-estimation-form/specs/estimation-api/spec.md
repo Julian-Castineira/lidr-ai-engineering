@@ -33,6 +33,11 @@ El servicio SHALL exponer `POST /api/v1/estimate/stream`, con el mismo cuerpo, v
 - **WHEN** termina una estimación en streaming, correcta o fallida
 - **THEN** se emite un único registro `estimation_completed` o `estimation_failed` con los mismos campos que en `POST /api/v1/estimate` y la indicación de que fue en streaming, sin el texto de la transcripción ni de la estimación
 
+#### Scenario: Cliente que corta la conexión
+- **GIVEN** una estimación en streaming en curso
+- **WHEN** el cliente cierra la conexión antes del evento final
+- **THEN** el servicio deja de consumir la respuesta del proveedor, no guarda el resultado en la caché y registra `estimation_cancelled` en lugar de `estimation_completed` o `estimation_failed`
+
 #### Scenario: Documentación del endpoint
 - **WHEN** se consulta `/openapi.json`
 - **THEN** incluye `POST /api/v1/estimate/stream` con el modelo de petición, el query param `prompt_version` y `text/event-stream` como tipo de respuesta

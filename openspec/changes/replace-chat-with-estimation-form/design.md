@@ -69,7 +69,7 @@
 | Situación | `kind` | Mensaje mostrado |
 |---|---|---|
 | `httpx.ConnectError` (servicio caído o URL errónea) | `unreachable` | «El servicio de estimación no responde en `<URL>`. Levántalo con `uv run uvicorn app.main:app`.» |
-| `httpx.TimeoutException` | `timeout` | «El servicio ha tardado más de N s. Vuelve a intentarlo: si la estimación terminó, saldrá de la caché.» |
+| `httpx.TimeoutException` | `timeout` | «El servicio ha tardado más de N s en completar la estimación. Vuelve a intentarlo.» |
 | 422 con `detail` lista (validación de FastAPI) | `validation` | Los `msg` de cada error, precedidos del campo (`loc` sin `body`/`query`) |
 | Evento `error` (`error_type`, `message`), antes o a mitad del texto | `service` | `message` tal cual (los mensajes genéricos de `ERROR_MESSAGES`); el texto parcial se descarta |
 | 422 con `detail` objeto (por compatibilidad con el contrato de errores) | `service` | `detail.message` |
@@ -89,11 +89,7 @@ Se eliminan `chat_max_turns` y `chat_max_followup_chars`.
 
 **Alternativa.** `AnyHttpUrl` de Pydantic. Lo descarto porque normaliza la URL añadiendo una barra final, y eso complica el `base_url` sin aportar nada en una URL local.
 
-**Por qué 180 s y cómo se mide.** Es un plazo total del envío, que el cliente comprueba mientras lee el stream. No se usa el timeout de lectura de httpx porque el ping de keep-alive del servidor (cada 15 s) lo renovaría indefinidamente; el de httpx queda como timeout de conexión y de lectura entre bytes. El peor caso teórico del servicio es de unos 6 minutos. Por proveedor hay 1 + `LLM_MAX_RETRIES` (2) intentos de hasta `LLM_TIMEOUT_S` (60 s) cada uno, más el backoff, y dos proveedores en la cadena. Ningún usuario espera tanto: 180 s es un límite de espera de la interfaz, no del servicio. Si salta el timeout:
-- el servicio puede terminar la estimación y guardarla en la caché;
-- un reenvío idéntico se sirve entonces sin coste.
-
-Se comprueba en la prueba manual, no se asume.
+**Por qué 180 s y cómo se mide.** Es un plazo total del envío, que el cliente comprueba mientras lee el stream. No se usa el timeout de lectura de httpx porque el ping de keep-alive del servidor (cada 15 s) lo renovaría indefinidamente; el de httpx queda como timeout de conexión y de lectura entre bytes. El peor caso teórico del servicio es de unos 6 minutos. Por proveedor hay 1 + `LLM_MAX_RETRIES` (2) intentos de hasta `LLM_TIMEOUT_S` (60 s) cada uno, más el backoff, y dos proveedores en la cadena. Ningún usuario espera tanto: 180 s es un límite de espera de la interfaz, no del servicio. Si salta el timeout, la interfaz cierra la conexión y el servicio deja de consumir el stream (decisión 9): la estimación no se completa ni se guarda en la caché, y un reenvío vuelve a llamar al proveedor.
 
 **Por qué en `Settings` y no en `st.secrets`.** Es la misma fuente de configuración que el resto del proyecto, con validación y `.env.example`.
 
@@ -197,7 +193,7 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 
 **Contrato y errores.** Una vez abierto el stream, el estado HTTP es 200 y no se puede cambiar. Por eso los fallos del proveedor, antes o durante el texto, viajan como evento `error`; el cliente descarta el texto parcial. Los reintentos y el respaldo siguen ocurriendo en la pasarela antes del primer fragmento, como en el chat. Una vez enviado texto no se cambia de proveedor.
 
-**Desconexión del cliente.** Si el cliente corta la conexión, Starlette deja de consumir el generador. La llamada al proveedor en curso puede terminar en segundo plano y, si termina, la pasarela guarda el resultado en la caché. Se comprueba en la prueba manual, no se asume.
+**Desconexión del cliente.** Si el cliente corta la conexión, Starlette deja de consumir el generador. Al cerrarse, el generador cierra también el stream de la pasarela, de modo que la llamada al proveedor se abandona y el resultado no se guarda en la caché. En lugar de `estimation_completed` o `estimation_failed` se registra `estimation_cancelled`, con la versión del prompt. Se comprueba en la prueba manual.
 
 ## Risks / Trade-offs
 
@@ -208,7 +204,7 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
   - la interfaz filtra en español la transcripción vacía;
   - los límites propios del servicio ya se devuelven en español;
   - el resto solo aparece con datos manipulados.
-- **[Timeout de la interfaz menor que el peor caso del servicio]** → Lo documenta el aviso, y un reenvío aprovecha la caché si el servicio terminó.
+- **[Timeout de la interfaz menor que el peor caso del servicio]** → Lo documenta el aviso. El servicio abandona la llamada al proveedor al cortarse la conexión, así que no hay trabajo huérfano.
 - **[`app/ui/` es un paquete nuevo]** → Va justificado en la decisión 1 y documentado en `CLAUDE.md` y en el `context` de OpenSpec.
 - **[Dependencia directa nueva (`httpx`)]** → Ya está instalada; declararla fija lo que usa el código. Requiere la aprobación del usuario antes de implementar.
 

@@ -5,7 +5,7 @@ El chat usa todavía el prompt `v2` (`estimation_system.v2.md`, con su sección 
 que se retira cuando el formulario sustituya al chat.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -23,7 +23,7 @@ from app.prompts.loader import (
     render_estimation_prompt,
 )
 from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS, EstimationRequest
-from app.services.llm_gateway import LLMGateway
+from app.services.llm_gateway import GatewayStream, LLMGateway
 from app.services.schemas import ChatMessage, QueryError, QueryResult
 
 logger = structlog.get_logger(__name__)
@@ -90,12 +90,70 @@ async def estimate(
     settings = settings or get_settings()
     system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
     result = await gateway.acomplete([{"role": "user", "content": user}], system=system)
+    return _complete(result, version=version, streaming=False)
+
+
+class EstimationStream:
+    """Fragmentos de una estimación en streaming. Al agotarse deja el resultado en `outcome`.
+
+    La pasarela gestiona la caché, los reintentos y el respaldo antes del primer fragmento.
+    Registra un único evento al terminar (o `estimation_cancelled` si se deja de consumir).
+    """
+
+    def __init__(self, inner: GatewayStream, *, version: str) -> None:
+        self._inner = inner
+        self._version = version
+        self._outcome: EstimationOutcome | QueryError | None = None
+        self._started = False
+
+    @property
+    def outcome(self) -> EstimationOutcome | QueryError | None:
+        return self._outcome
+
+    def __iter__(self) -> Iterator[str]:
+        if self._started:
+            return
+        self._started = True
+        finished = False
+        try:
+            yield from self._inner
+            finished = True
+        finally:
+            if not finished:
+                # El cliente cortó la conexión: el stream del proveedor deja de consumirse.
+                logger.info("estimation_cancelled", prompt_version=self._version, streaming=True)
+        result = self._inner.result or QueryError(
+            error="El stream terminó sin resultado.", error_type="api"
+        )
+        self._outcome = _complete(result, version=self._version, streaming=True)
+
+
+def stream_estimate(
+    request: EstimationRequest,
+    *,
+    version: str,
+    gateway: LLMGateway,
+    settings: Settings | None = None,
+    loader: PromptLoader | None = None,
+) -> EstimationStream:
+    """Como `estimate`, pero en streaming: mismo prompt y misma clave de caché."""
+    settings = settings or get_settings()
+    system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
+    inner = gateway.stream([{"role": "user", "content": user}], system=system)
+    return EstimationStream(inner, version=version)
+
+
+def _complete(
+    result: QueryResult | QueryError, *, version: str, streaming: bool
+) -> EstimationOutcome | QueryError:
+    """Registra el fin de una estimación y la traduce a su resultado."""
     if isinstance(result, QueryError):
         logger.warning(
             "estimation_failed",
             error_type=result.error_type,
             status_code=result.status_code,
             prompt_version=version,
+            streaming=streaming,
         )
         return result
 
@@ -105,6 +163,7 @@ async def estimate(
         **_metrics(result),
         finish_reason=finish_reason,
         prompt_version=version,
+        streaming=streaming,
     )
     return EstimationOutcome(result=result, finish_reason=finish_reason, prompt_version=version)
 

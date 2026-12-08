@@ -1,9 +1,11 @@
 """Endpoint de estimación. El prefijo /api/v1 se fija al incluir el router en main.py."""
 
+from collections.abc import Iterable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.config import Settings, get_settings
 from app.prompts.loader import (
@@ -19,7 +21,7 @@ from app.schemas.estimation import (
     EstimationResponse,
     TokenUsage,
 )
-from app.services.estimation_service import estimate
+from app.services.estimation_service import EstimationOutcome, estimate, stream_estimate
 from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ERROR_MESSAGES, ErrorType, QueryError
 
@@ -60,10 +62,14 @@ def get_llm_gateway(request: Request) -> LLMGateway:
     return gateway
 
 
-def _check_max_length(transcription: str, settings: Settings) -> None:
-    """422 con el mismo formato que la validación de FastAPI, sin devolver la entrada."""
+def validated_request(
+    body: EstimationRequest, settings: Annotated[Settings, Depends(get_settings)]
+) -> EstimationRequest:
+    """Cuerpo validado, también contra el máximo configurado. Al ser una dependencia, el 422
+    sale antes de abrir el stream; tiene el formato de la validación de FastAPI y no devuelve
+    la entrada."""
     limit = settings.estimation_max_transcription_chars
-    if len(transcription) > limit:
+    if len(body.transcription) > limit:
         raise RequestValidationError(
             [
                 {
@@ -74,48 +80,10 @@ def _check_max_length(transcription: str, settings: Settings) -> None:
                 }
             ]
         )
+    return body
 
 
-def _resolve_prompt_version(requested: str | None, settings: Settings, loader: PromptLoader) -> str:
-    """Versión pedida en la query o, sin ella, la configurada (validada al arrancar).
-
-    Una versión pedida que no existe es un 422 con el formato de la validación de FastAPI,
-    antes de llamar al LLM. La configurada no se traduce: si fallara, sería un error interno.
-    """
-    if requested is None:
-        return settings.estimation_prompt_version
-    try:
-        loader.check_version(ESTIMATION_USE_CASE, requested)
-    except UnknownPromptVersionError as exc:
-        raise RequestValidationError(
-            [
-                {
-                    "type": "prompt_version",
-                    "loc": ("query", "prompt_version"),
-                    "msg": str(exc),
-                    "ctx": {"available": list(exc.available)},
-                }
-            ]
-        ) from exc
-    return requested
-
-
-def _http_error(error: QueryError) -> HTTPException:
-    detail = ErrorDetail(error_type=error.error_type, message=ERROR_MESSAGES[error.error_type])
-    return HTTPException(
-        status_code=HTTP_STATUS_BY_ERROR[error.error_type], detail=detail.model_dump()
-    )
-
-
-@router.post(
-    "/estimate",
-    response_model=EstimationResponse,
-    responses=ERROR_RESPONSES,
-    summary="Estima un proyecto a partir de la transcripción de una reunión",
-)
-async def create_estimation(
-    body: EstimationRequest,
-    gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
+def resolved_prompt_version(
     settings: Annotated[Settings, Depends(get_settings)],
     loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
     prompt_version: Annotated[
@@ -128,15 +96,42 @@ async def create_estimation(
             ),
         ),
     ] = None,
-) -> EstimationResponse:
-    _check_max_length(body.transcription, settings)
-    version = _resolve_prompt_version(prompt_version, settings, loader)
-    outcome = await estimate(
-        body, version=version, gateway=gateway, settings=settings, loader=loader
-    )
-    if isinstance(outcome, QueryError):
-        raise _http_error(outcome)
+) -> str:
+    """Versión pedida en la query o, sin ella, la configurada (validada al arrancar).
 
+    Una versión pedida que no existe es un 422 con el formato de la validación de FastAPI,
+    antes de llamar al LLM. La configurada no se traduce: si fallara, sería un error interno.
+    """
+    if prompt_version is None:
+        return settings.estimation_prompt_version
+    try:
+        loader.check_version(ESTIMATION_USE_CASE, prompt_version)
+    except UnknownPromptVersionError as exc:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "prompt_version",
+                    "loc": ("query", "prompt_version"),
+                    "msg": str(exc),
+                    "ctx": {"available": list(exc.available)},
+                }
+            ]
+        ) from exc
+    return prompt_version
+
+
+def _http_error(error: QueryError) -> HTTPException:
+    return HTTPException(
+        status_code=HTTP_STATUS_BY_ERROR[error.error_type],
+        detail=_error_detail(error).model_dump(),
+    )
+
+
+def _error_detail(error: QueryError) -> ErrorDetail:
+    return ErrorDetail(error_type=error.error_type, message=ERROR_MESSAGES[error.error_type])
+
+
+def _to_response(outcome: EstimationOutcome) -> EstimationResponse:
     result = outcome.result
     return EstimationResponse(
         estimation=result.content,
@@ -150,3 +145,57 @@ async def create_estimation(
         latency_ms=result.latency_ms,
         cost_usd=result.cost_usd,
     )
+
+
+@router.post(
+    "/estimate",
+    response_model=EstimationResponse,
+    responses=ERROR_RESPONSES,
+    summary="Estima un proyecto a partir de la transcripción de una reunión",
+)
+async def create_estimation(
+    body: Annotated[EstimationRequest, Depends(validated_request)],
+    version: Annotated[str, Depends(resolved_prompt_version)],
+    gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
+) -> EstimationResponse:
+    outcome = await estimate(
+        body, version=version, gateway=gateway, settings=settings, loader=loader
+    )
+    if isinstance(outcome, QueryError):
+        raise _http_error(outcome)
+    return _to_response(outcome)
+
+
+@router.post(
+    "/estimate/stream",
+    response_class=EventSourceResponse,
+    responses={422: {"description": "Petición inválida (antes de abrir el stream)."}},
+    summary="Estima un proyecto en streaming (Server-Sent Events)",
+    description=(
+        "Mismo cuerpo, validación y `prompt_version` que `POST /api/v1/estimate`. Emite un "
+        "evento `delta` por fragmento de texto (JSON) y termina con `done` (la misma respuesta "
+        "que `POST /api/v1/estimate`) o con `error` (`error_type` y `message`). Los errores de "
+        "validación son un 422 antes de abrir el stream."
+    ),
+)
+def stream_estimation(
+    body: Annotated[EstimationRequest, Depends(validated_request)],
+    version: Annotated[str, Depends(resolved_prompt_version)],
+    gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
+) -> Iterable[ServerSentEvent]:
+    # Función síncrona: FastAPI la ejecuta en el threadpool y la pasarela itera sin bloquear.
+    stream = stream_estimate(
+        body, version=version, gateway=gateway, settings=settings, loader=loader
+    )
+    for fragment in stream:
+        yield ServerSentEvent(event="delta", data=fragment)
+    outcome = stream.outcome
+    if isinstance(outcome, EstimationOutcome):
+        yield ServerSentEvent(event="done", data=_to_response(outcome))
+    else:
+        error = outcome or QueryError(error="El stream terminó sin resultado.", error_type="api")
+        yield ServerSentEvent(event="error", data=_error_detail(error))
