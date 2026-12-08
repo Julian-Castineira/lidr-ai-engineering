@@ -1,7 +1,7 @@
 """Acceso nativo a Claude mediante la Messages API de Anthropic (API 2026-10-21).
 
 Único módulo de la aplicación que depende del SDK de Anthropic: lo usan los experimentos de la
-Sesión 1. El endpoint y el chat usan la pasarela multiproveedor (`llm_gateway.py`).
+Sesión 1. Los endpoints de estimación usan la pasarela multiproveedor (`llm_gateway.py`).
 """
 
 import time

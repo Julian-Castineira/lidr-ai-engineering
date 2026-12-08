@@ -85,7 +85,7 @@
   - el árbol de estructura, con `app/ui/`;
   - el stack, con httpx;
   - la frase sobre el prompt `v2` del chat.
-- [ ] 6.3 Actualizar `CLAUDE.md` (`app/ui/` y la interfaz como cliente HTTP del endpoint en streaming) y el `context` de `openspec/config.yaml`:
+- [x] 6.3 Actualizar `CLAUDE.md` (`app/ui/` y la interfaz como cliente HTTP del endpoint en streaming) y el `context` de `openspec/config.yaml`:
   - sin chat ni `v2`;
   - formulario sobre HTTP con SSE;
   - los dos endpoints;
