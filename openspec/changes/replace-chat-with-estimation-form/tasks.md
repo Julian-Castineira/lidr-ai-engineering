@@ -99,7 +99,7 @@
 
 ## 7. Verificación final
 
-- [x] 7.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, y comprobar que todo pasa. Anotar el número de tests antes (504) y después: 493 en verde (se retiran los tests del chat y de los prompts v1/v2 y se añaden los del formulario, el cliente y el endpoint en streaming) y 12 `live` excluidos.
+- [x] 7.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, y comprobar que todo pasa. Anotar el número de tests antes (504) y después: 495 en verde (se retiran los tests del chat y de los prompts v1/v2 y se añaden los del formulario, el cliente y el endpoint en streaming) y 12 `live` excluidos.
 - [ ] 7.2 Levantar `uv run uvicorn app.main:app` y `uv run streamlit run streamlit_app.py` y comprobar a mano:
   - una estimación real con cada `output_format`, con pintado progresivo, métricas y `request_id`;
   - el mismo `request_id` en los registros del servicio;
