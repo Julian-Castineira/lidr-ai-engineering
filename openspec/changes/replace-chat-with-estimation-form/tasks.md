@@ -45,7 +45,7 @@
 
 ## 4. Formulario de Streamlit
 
-- [ ] 4.1 Reescribir `tests/unit/test_streamlit_app.py` con `AppTest`, sustituyendo la fábrica del cliente por uno sobre `MockTransport`, y verificar que falla con la interfaz actual:
+- [x] 4.1 Reescribir `tests/unit/test_streamlit_app.py` con `AppTest`, sustituyendo la fábrica del cliente por uno sobre `MockTransport`, y verificar que falla con la interfaz actual:
   - al abrir, se muestran el área de texto, los tres selectores con sus etiquetas y opciones y el botón, el panel indica «aún no hay estimaciones» y no se ha llamado al servicio;
   - un envío correcto con `data_pipeline`, `detailed` y `phases_table` llega al servicio con esos valores, y se muestran la estimación completa y las métricas (proveedor, modelo, `prompt_version`, tokens, latencia, coste, motivo de finalización y `request_id`);
   - las indicaciones de respaldo y de caché, y el coste «n/d» cuando es nulo;
@@ -55,7 +55,7 @@
   - dos envíos llevan `X-Request-ID` distintos;
   - una estimación con `<script>` no se interpreta como HTML;
   - el proceso de la interfaz no necesita `ANTHROPIC_API_KEY`.
-- [ ] 4.2 Reescribir `streamlit_app.py` como formulario con `st.write_stream` (decisiones 5 y 6) y verificar que pasan los tests de 4.1. No debe importar `app.services` (lo comprueba un test que inspecciona los imports del script).
+- [x] 4.2 Reescribir `streamlit_app.py` como formulario con `st.write_stream` (decisiones 5 y 6) y verificar que pasan los tests de 4.1. No debe importar `app.services` (lo comprueba un test que inspecciona los imports del script).
 
 ## 5. Eliminación del chat y de los prompts v1/v2
 
