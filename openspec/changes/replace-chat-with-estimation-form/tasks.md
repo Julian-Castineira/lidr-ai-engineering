@@ -6,12 +6,12 @@
   - `httpx` aparece como dependencia directa en `pyproject.toml`;
   - `uv.lock` no cambia otras versiones;
   - `uv run pytest` sigue en verde (línea base: 504 tests).
-- [ ] 1.2 Escribir en `tests/unit/test_config.py` los tests de `ESTIMATION_API_URL` y `ESTIMATION_API_TIMEOUT_S` y verificar que fallan:
+- [x] 1.2 Escribir en `tests/unit/test_config.py` los tests de `ESTIMATION_API_URL` y `ESTIMATION_API_TIMEOUT_S` y verificar que fallan:
   - valores por defecto `http://127.0.0.1:8000` y 180;
   - override por variable de entorno;
-  - `ftp://ejemplo`, una cadena vacía y un timeout 0 fallan nombrando la variable;
+  - `ftp://ejemplo`, una URL sin esquema y un timeout 0 fallan nombrando la variable (una variable vacía equivale a no definida, como en el resto del proyecto);
   - `.env.example` documenta ambas.
-- [ ] 1.3 Añadir los dos campos a `Settings` en `app/config.py` (diseño, decisión 4) y documentarlos en `.env.example`, en una sección de la interfaz que sustituye a la del chat. Verificar que pasan los tests de 1.2.
+- [x] 1.3 Añadir los dos campos a `Settings` en `app/config.py` (diseño, decisión 4) y documentarlos en `.env.example`, en una sección de la interfaz que sustituye a la del chat. Verificar que pasan los tests de 1.2.
 
 ## 2. Endpoint de estimación en streaming
 

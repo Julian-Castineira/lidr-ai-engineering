@@ -88,6 +88,16 @@ class Settings(BaseSettings):
     chat_max_followup_chars: int = Field(
         default=2_000, ge=1, validation_alias="CHAT_MAX_FOLLOWUP_CHARS"
     )
+    # Cliente HTTP de la interfaz (streamlit_app.py): URL del servicio y plazo total de cada
+    # estimación, que el cliente mide mientras lee el stream (el ping SSE renueva las lecturas).
+    estimation_api_url: str = Field(
+        default="http://127.0.0.1:8000",
+        pattern=r"^https?://\S+$",
+        validation_alias="ESTIMATION_API_URL",
+    )
+    estimation_api_timeout_s: float = Field(
+        default=180.0, gt=0, validation_alias="ESTIMATION_API_TIMEOUT_S"
+    )
     # Caché exact-match de respuestas del LLM (en memoria, o Redis si se define CACHE_URL).
     cache_enabled: bool = Field(default=True, validation_alias="CACHE_ENABLED")
     cache_ttl_s: int = Field(default=86_400, ge=1, validation_alias="CACHE_TTL_S")

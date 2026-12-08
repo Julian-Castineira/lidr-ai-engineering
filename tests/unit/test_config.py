@@ -44,6 +44,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "CACHE_URL",
         "CACHE_MAX_ENTRIES",
         "LOG_FORMAT",
+        "ESTIMATION_API_URL",
+        "ESTIMATION_API_TIMEOUT_S",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -190,6 +192,9 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("ESTIMATION_PROMPT_VERSION", "3"),
         ("ESTIMATION_PROMPT_VERSION", "v0"),
         ("ESTIMATION_PROMPT_VERSION", "../v3"),
+        ("ESTIMATION_API_URL", "ftp://ejemplo"),
+        ("ESTIMATION_API_URL", "127.0.0.1:8000"),
+        ("ESTIMATION_API_TIMEOUT_S", "0"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -309,3 +314,15 @@ def test_prompt_version_default_and_override(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setenv("ESTIMATION_PROMPT_VERSION", "v12")
     assert make_settings().estimation_prompt_version == "v12"
+
+
+def test_estimation_api_client_defaults_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = make_settings()
+    assert settings.estimation_api_url == "http://127.0.0.1:8000"
+    assert settings.estimation_api_timeout_s == 180
+
+    monkeypatch.setenv("ESTIMATION_API_URL", "https://estimador.ejemplo.test")
+    monkeypatch.setenv("ESTIMATION_API_TIMEOUT_S", "30.5")
+    settings = make_settings()
+    assert settings.estimation_api_url == "https://estimador.ejemplo.test"
+    assert settings.estimation_api_timeout_s == 30.5
