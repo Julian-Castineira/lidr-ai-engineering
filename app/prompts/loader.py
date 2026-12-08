@@ -17,11 +17,18 @@ from pathlib import Path
 import structlog
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from app.config import DEFAULT_ESTIMATION_PROMPT_VERSION, Settings, get_settings
+from app.context.examples import example_view, format_eur, load_examples
+from app.schemas.estimation import EstimationRequest
+
 logger = structlog.get_logger(__name__)
 
 TEMPLATE_FILES = ("system.j2", "user.j2", "examples.j2")
 VERSION_PATTERN = re.compile(r"v[1-9][0-9]*")
 PROMPTS_DIR = Path(__file__).resolve().parent
+
+ESTIMATION_USE_CASE = "estimation"
+TRANSCRIPTION_TAG = "transcripcion"
 
 
 class UnknownPromptVersionError(ValueError):
@@ -96,3 +103,42 @@ class PromptLoader:
             system_sha256=hashlib.sha256(system.encode("utf-8")).hexdigest(),
         )
         return system, user
+
+
+_default_loader = PromptLoader()
+
+
+def get_prompt_loader() -> PromptLoader:
+    """Loader de las plantillas del repositorio, compartido por todo el proceso."""
+    return _default_loader
+
+
+def neutralize_closing_tag(text: str) -> str:
+    """Evita que la etiqueta de cierre dentro del texto cierre el bloque antes de tiempo."""
+    return text.replace(f"</{TRANSCRIPTION_TAG}>", f"</ {TRANSCRIPTION_TAG}>")
+
+
+def render_estimation_prompt(
+    request: EstimationRequest,
+    version: str = DEFAULT_ESTIMATION_PROMPT_VERSION,
+    *,
+    settings: Settings | None = None,
+    loader: PromptLoader | None = None,
+) -> tuple[str, str]:
+    """`(system, user)` de la estimación con la versión de plantillas pedida.
+
+    Los cálculos (costes y totales de los ejemplos, formato de las tarifas) y el saneado de la
+    transcripción se hacen aquí; la plantilla solo los presenta. Lanza
+    `UnknownPromptVersionError` si la versión no existe.
+    """
+    settings = settings or get_settings()
+    rates = settings.estimation_hourly_rates
+    context = {
+        "project_type": request.project_type.value,
+        "detail_level": request.detail_level.value,
+        "output_format": request.output_format.value,
+        "transcription": neutralize_closing_tag(request.transcription),
+        "rates": [{"role": role, "amount": format_eur(rate)} for role, rate in rates.items()],
+        "examples": [example_view(example, rates) for example in load_examples(rates)],
+    }
+    return (loader or get_prompt_loader()).render(ESTIMATION_USE_CASE, version, context)

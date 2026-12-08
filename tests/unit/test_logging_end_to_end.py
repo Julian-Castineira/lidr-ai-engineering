@@ -12,6 +12,11 @@ from app.routers.estimations import get_llm_gateway
 from app.services.llm_gateway import LLMGateway
 from tests.conftest import FAKE_KEY, FakeLiteLLM, make_model_response
 
+ESTIMATION_PARAMS = {
+    "project_type": "web_saas",
+    "detail_level": "medium",
+    "output_format": "line_items",
+}
 TRANSCRIPTION = (
     "Cliente: necesitamos una landing para captar alumnos conectada a HubSpot. "
     "Contacto: Ana Pérez, ana@ejemplo.test."
@@ -45,7 +50,7 @@ def test_estimation_logs_are_json_correlated_and_without_content(
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/estimate",
-            json={"transcription": TRANSCRIPTION},
+            json={"transcription": TRANSCRIPTION, **ESTIMATION_PARAMS},
             headers={"X-Request-ID": "e2e-1"},
         )
 
@@ -54,7 +59,7 @@ def test_estimation_logs_are_json_correlated_and_without_content(
     events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
     request_events = [event for event in events if event.get("request_id") == "e2e-1"]
     names = [event["event"] for event in request_events]
-    assert names[:2] == ["llm_call_started", "llm_call_completed"]
+    assert names[:3] == ["prompt_rendered", "llm_call_started", "llm_call_completed"]
     # llm_cache_store se emite desde un hilo (anyio.to_thread): también lleva el request_id.
     assert "llm_cache_store" in names
     assert names[-1] == "estimation_completed"

@@ -34,6 +34,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LOG_LEVEL",
         "ESTIMATION_HOURLY_RATES",
         "ESTIMATION_MAX_TRANSCRIPTION_CHARS",
+        "ESTIMATION_PROMPT_VERSION",
         "CHAT_MAX_TURNS",
         "CHAT_MAX_FOLLOWUP_CHARS",
         "GEMINI_API_KEY",
@@ -186,6 +187,9 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("CACHE_MAX_ENTRIES", "0"),
         ("CACHE_ENABLED", "quizas"),
         ("LOG_FORMAT", "xml"),
+        ("ESTIMATION_PROMPT_VERSION", "3"),
+        ("ESTIMATION_PROMPT_VERSION", "v0"),
+        ("ESTIMATION_PROMPT_VERSION", "../v3"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -298,3 +302,10 @@ def test_log_format_default_and_override(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setenv("LOG_FORMAT", "json")
     assert make_settings().log_format == "json"
+
+
+def test_prompt_version_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make_settings().estimation_prompt_version == "v3"
+
+    monkeypatch.setenv("ESTIMATION_PROMPT_VERSION", "v12")
+    assert make_settings().estimation_prompt_version == "v12"

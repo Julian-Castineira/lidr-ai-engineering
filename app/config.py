@@ -16,6 +16,8 @@ AppEnv = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 LogFormat = Literal["auto", "console", "json"]
 HourlyRate = Annotated[Decimal, Field(gt=0)]
+# Versión de las plantillas de estimación (app/prompts/estimation/vN/) que se sirve por defecto.
+DEFAULT_ESTIMATION_PROMPT_VERSION = "v3"
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
     "desarrollo": Decimal("62.50"),
@@ -73,6 +75,13 @@ class Settings(BaseSettings):
     )
     estimation_max_transcription_chars: int = Field(
         default=60_000, ge=50, validation_alias="ESTIMATION_MAX_TRANSCRIPTION_CHARS"
+    )
+    # Versión de plantillas por defecto del endpoint. El patrón solo admite nombres de versión;
+    # que la carpeta exista lo comprueba el arranque de la aplicación.
+    estimation_prompt_version: str = Field(
+        default=DEFAULT_ESTIMATION_PROMPT_VERSION,
+        pattern=r"^v[1-9][0-9]*$",
+        validation_alias="ESTIMATION_PROMPT_VERSION",
     )
     # Límites del chat (streamlit_app.py): cada repregunta reenvía el historial completo.
     chat_max_turns: int = Field(default=6, ge=1, validation_alias="CHAT_MAX_TURNS")

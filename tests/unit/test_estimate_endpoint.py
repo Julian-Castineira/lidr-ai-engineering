@@ -2,6 +2,8 @@
 
 from collections.abc import Iterator
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -9,6 +11,7 @@ from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
 from app.config import Settings, get_settings
+from app.prompts.loader import PromptLoader, get_prompt_loader
 from app.routers.estimations import get_llm_gateway
 from app.routers.estimations import router as estimations_router
 from app.services.llm_gateway import LLMGateway
@@ -19,6 +22,7 @@ TRANSCRIPTION = (
     "para publicar noticias dos veces al mes. Contacto: Ana Pérez, ana@ejemplo.test."
 )
 ESTIMATION = "## Estimación: Landing\n\n| Tarea | Rol | Horas | Coste (EUR) |"
+PARAMS = {"project_type": "web_saas", "detail_level": "medium", "output_format": "line_items"}
 PRIMARY = "anthropic/claude-haiku-5-5"
 BACKUP = "gemini/gemini-3.5-flash-lite"
 
@@ -34,7 +38,9 @@ def primary_only(*responses: LiteScript) -> FakeLiteLLM:
     return FakeLiteLLM({PRIMARY: list(responses)})
 
 
-def build_client(settings: Settings, fake: FakeLiteLLM) -> TestClient:
+def build_client(
+    settings: Settings, fake: FakeLiteLLM, loader: PromptLoader | None = None
+) -> TestClient:
     gateway = LLMGateway.from_settings(
         settings, completion=fake.completion, acompletion=fake.acompletion, asleep=fake.asleep
     )
@@ -42,11 +48,20 @@ def build_client(settings: Settings, fake: FakeLiteLLM) -> TestClient:
     app.include_router(estimations_router, prefix="/api/v1")
     app.dependency_overrides[get_llm_gateway] = lambda: gateway
     app.dependency_overrides[get_settings] = lambda: settings
+    if loader is not None:
+        app.dependency_overrides[get_prompt_loader] = lambda: loader
     return TestClient(app)
 
 
-def post(client: TestClient, transcription: str = TRANSCRIPTION) -> dict[str, object]:
-    response = client.post("/api/v1/estimate", json={"transcription": transcription})
+def post(
+    client: TestClient,
+    transcription: str = TRANSCRIPTION,
+    *,
+    params: dict[str, str] | None = None,
+    **overrides: str,
+) -> dict[str, Any]:
+    body = {"transcription": transcription, **PARAMS, **overrides}
+    response = client.post("/api/v1/estimate", json=body, params=params)
     return {"status": response.status_code, "body": response.json()}
 
 
@@ -63,6 +78,7 @@ def test_successful_estimation(settings: Settings) -> None:
     assert body["provider"] == "anthropic"
     assert body["fallback_used"] is False
     assert body["cache_hit"] is False
+    assert body["prompt_version"] == "v3"
     assert body["usage"] == {"input_tokens": 4_000, "output_tokens": 1_000, "total_tokens": 5_000}
     assert body["finish_reason"] == "stop"
     assert body["latency_ms"] >= 0
@@ -78,10 +94,24 @@ def test_llm_receives_context_and_transcription(settings: Settings) -> None:
     system, user = fake.calls[0]["messages"]
     assert system["role"] == "system"
     assert "estimador experto" in system["content"]
-    assert "### Ejemplo 5" in system["content"]
+    assert '<ejemplo numero="5">' in system["content"]
+    assert "producto SaaS web" in system["content"]
     assert TRANSCRIPTION not in system["content"]
     assert user["role"] == "user"
     assert f"<transcripcion>\n{TRANSCRIPTION}\n</transcripcion>" in user["content"]
+
+
+def test_parameters_change_the_system_prompt_only(settings: Settings) -> None:
+    fake = primary_only(make_model_response(ESTIMATION), make_model_response(ESTIMATION))
+    client = build_client(settings, fake)
+
+    post(client, output_format="line_items")
+    post(client, output_format="phases_table")
+
+    (system_a, user_a), (system_b, user_b) = (call["messages"] for call in fake.calls)
+    assert system_a["content"] != system_b["content"]
+    assert "| Fase | Semanas | Horas | Coste (EUR) | Confianza (%) |" in system_b["content"]
+    assert user_a == user_b
 
 
 def test_model_without_price_returns_null_cost(settings: Settings) -> None:
@@ -128,11 +158,15 @@ def test_truncation_is_logged(settings: Settings) -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        {"transcription": "demasiado corta"},
-        {"transcription": " " * 100},
-        {"transcription": "a" * 60_001},
+        {**PARAMS, "transcription": "demasiado corta"},
+        {**PARAMS, "transcription": " " * 100},
+        {**PARAMS, "transcription": "a" * 60_001},
         {},
         {"transcription": TRANSCRIPTION, "model": "otro"},
+        {"transcription": TRANSCRIPTION},
+        {"transcription": TRANSCRIPTION, "project_type": "web_saas", "detail_level": "medium"},
+        {**PARAMS, "transcription": TRANSCRIPTION, "project_type": "MOBILE_APP"},
+        {**PARAMS, "transcription": TRANSCRIPTION, "output_format": "pdf"},
     ],
 )
 def test_invalid_requests_do_not_call_the_llm(settings: Settings, body: dict[str, str]) -> None:
@@ -150,8 +184,8 @@ def test_max_length_comes_from_injected_settings(settings: Settings) -> None:
     fake = primary_only(make_model_response(ESTIMATION))
     client = build_client(limited, fake)
 
-    too_long = client.post("/api/v1/estimate", json={"transcription": "a" * 201})
-    at_limit = client.post("/api/v1/estimate", json={"transcription": "a" * 200})
+    too_long = client.post("/api/v1/estimate", json={**PARAMS, "transcription": "a" * 201})
+    at_limit = client.post("/api/v1/estimate", json={**PARAMS, "transcription": "a" * 200})
 
     assert too_long.status_code == 422
     error = too_long.json()["detail"][0]
@@ -286,7 +320,7 @@ def test_success_is_logged_without_transcription(settings: Settings) -> None:
     assert completed["latency_ms"] >= 0
     assert completed["cost_usd"] == pytest.approx(0.0009)
     assert completed["finish_reason"] == "stop"
-    assert completed["prompt_version"] == "v2"
+    assert completed["prompt_version"] == "v3"
     logged = str(events)
     assert "Ana Pérez" not in logged
     assert "ana@ejemplo.test" not in logged
@@ -347,3 +381,106 @@ def test_cache_can_be_disabled(settings: Settings) -> None:
 
     assert second["body"]["cache_hit"] is False  # type: ignore[index]
     assert len(fake.calls) == 2
+
+
+def test_missing_parameter_is_named(settings: Settings) -> None:
+    fake = FakeLiteLLM()
+
+    response = build_client(settings, fake).post(
+        "/api/v1/estimate", json={"transcription": TRANSCRIPTION, "project_type": "web_saas"}
+    )
+
+    assert response.status_code == 422
+    missing = {tuple(error["loc"]) for error in response.json()["detail"]}
+    assert missing == {("body", "detail_level"), ("body", "output_format")}
+    assert fake.calls == []
+
+
+def test_value_outside_the_list_names_the_allowed_values(settings: Settings) -> None:
+    fake = FakeLiteLLM()
+
+    result = post(build_client(settings, fake), detail_level="extreme")
+
+    assert result["status"] == 422
+    (error,) = result["body"]["detail"]
+    assert error["loc"] == ["body", "detail_level"]
+    assert "'summary', 'medium' or 'detailed'" in error["msg"]
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("version", ["v99", "../v3", "v3/../v3", ""])
+def test_unknown_prompt_version_is_422(settings: Settings, version: str) -> None:
+    fake = FakeLiteLLM()
+
+    result = post(build_client(settings, fake), params={"prompt_version": version})
+
+    assert result["status"] == 422
+    (error,) = result["body"]["detail"]
+    assert error["loc"] == ["query", "prompt_version"]
+    assert "v3" in error["msg"]
+    assert fake.calls == []
+
+
+def test_explicit_prompt_version_uses_its_templates(settings: Settings, tmp_path: Path) -> None:
+    for version in ("v3", "v4"):
+        folder = tmp_path / "estimation" / version
+        folder.mkdir(parents=True)
+        (folder / "system.j2").write_text(f"Sistema {version} para {{{{ project_type }}}}.")
+        (folder / "user.j2").write_text("<transcripcion>\n{{ transcription }}\n</transcripcion>")
+        (folder / "examples.j2").write_text("")
+    fake = primary_only(make_model_response(ESTIMATION), make_model_response(ESTIMATION))
+    client = build_client(settings, fake, loader=PromptLoader(tmp_path))
+
+    default = post(client)
+    explicit = post(client, params={"prompt_version": "v4"})
+
+    assert (default["body"]["prompt_version"], explicit["body"]["prompt_version"]) == ("v3", "v4")
+    systems = [call["messages"][0]["content"] for call in fake.calls]
+    assert systems == ["Sistema v3 para web_saas.", "Sistema v4 para web_saas."]
+
+
+def test_default_prompt_version_comes_from_settings(settings: Settings, tmp_path: Path) -> None:
+    for version in ("v3", "v4"):
+        folder = tmp_path / "estimation" / version
+        folder.mkdir(parents=True)
+        (folder / "system.j2").write_text(f"Sistema {version}.")
+        (folder / "user.j2").write_text("{{ transcription }}")
+        (folder / "examples.j2").write_text("")
+    configured = settings.model_copy(update={"estimation_prompt_version": "v4"})
+    fake = primary_only(make_model_response(ESTIMATION))
+
+    result = post(build_client(configured, fake, loader=PromptLoader(tmp_path)))
+
+    assert result["body"]["prompt_version"] == "v4"
+    assert fake.calls[0]["messages"][0]["content"] == "Sistema v4."
+
+
+def test_other_parameters_are_not_served_from_cache(settings: Settings) -> None:
+    fake = primary_only(make_model_response(ESTIMATION), make_model_response(ESTIMATION))
+    client = build_client(settings, fake)
+
+    first = post(client, detail_level="summary")
+    same = post(client, detail_level="summary")
+    other = post(client, detail_level="detailed")
+
+    assert [r["body"]["cache_hit"] for r in (first, same, other)] == [False, True, False]
+    assert len(fake.calls) == 2
+
+
+def test_openapi_documents_parameters_and_prompt_version(settings: Settings) -> None:
+    schema = build_client(settings, FakeLiteLLM()).get("/openapi.json").json()
+
+    components = schema["components"]["schemas"]
+    assert components["ProjectType"]["enum"] == [
+        "mobile_app",
+        "web_saas",
+        "internal_tool",
+        "data_pipeline",
+    ]
+    assert components["DetailLevel"]["enum"] == ["summary", "medium", "detailed"]
+    assert components["OutputFormat"]["enum"] == ["phases_table", "line_items", "narrative"]
+    assert "prompt_version" in components["EstimationResponse"]["required"]
+    parameters = schema["paths"]["/api/v1/estimate"]["post"]["parameters"]
+    assert [(p["name"], p["in"], p["required"]) for p in parameters] == [
+        ("prompt_version", "query", False)
+    ]

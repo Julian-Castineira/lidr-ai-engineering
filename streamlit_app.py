@@ -14,7 +14,7 @@ from app import config
 from app.context.examples import load_examples, render_example
 from app.logging_config import configure_logging, new_request_id
 from app.services.estimation_service import (
-    PROMPT_VERSION,
+    CHAT_PROMPT_VERSION,
     ChatInputError,
     build_chat_request,
     build_system_prompt,
@@ -140,7 +140,7 @@ with st.sidebar:
         cost.metric("Coste", "n/d" if last.cost_usd is None else f"{last.cost_usd:.4f} USD")
 
     st.header("Contexto del modelo")
-    with st.expander(f"System prompt ({PROMPT_VERSION})"):
+    with st.expander(f"System prompt ({CHAT_PROMPT_VERSION})"):
         st.code(build_system_prompt(settings=settings), language="markdown", wrap_lines=True)
     examples = load_examples(settings.estimation_hourly_rates)
     with st.expander(f"Estimaciones de ejemplo ({len(examples)})"):

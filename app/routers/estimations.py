@@ -2,10 +2,16 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 
 from app.config import Settings, get_settings
+from app.prompts.loader import (
+    ESTIMATION_USE_CASE,
+    PromptLoader,
+    UnknownPromptVersionError,
+    get_prompt_loader,
+)
 from app.schemas.estimation import (
     ErrorDetail,
     ErrorResponse,
@@ -70,6 +76,30 @@ def _check_max_length(transcription: str, settings: Settings) -> None:
         )
 
 
+def _resolve_prompt_version(requested: str | None, settings: Settings, loader: PromptLoader) -> str:
+    """Versión pedida en la query o, sin ella, la configurada (validada al arrancar).
+
+    Una versión pedida que no existe es un 422 con el formato de la validación de FastAPI,
+    antes de llamar al LLM. La configurada no se traduce: si fallara, sería un error interno.
+    """
+    if requested is None:
+        return settings.estimation_prompt_version
+    try:
+        loader.check_version(ESTIMATION_USE_CASE, requested)
+    except UnknownPromptVersionError as exc:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "prompt_version",
+                    "loc": ("query", "prompt_version"),
+                    "msg": str(exc),
+                    "ctx": {"available": list(exc.available)},
+                }
+            ]
+        ) from exc
+    return requested
+
+
 def _http_error(error: QueryError) -> HTTPException:
     detail = ErrorDetail(error_type=error.error_type, message=ERROR_MESSAGES[error.error_type])
     return HTTPException(
@@ -87,9 +117,23 @@ async def create_estimation(
     body: EstimationRequest,
     gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
     settings: Annotated[Settings, Depends(get_settings)],
+    loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
+    prompt_version: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Versión de las plantillas del prompt (por ejemplo, v3). Sin ella se usa "
+                "ESTIMATION_PROMPT_VERSION. Una versión que no existe devuelve 422 con las "
+                "disponibles."
+            ),
+        ),
+    ] = None,
 ) -> EstimationResponse:
     _check_max_length(body.transcription, settings)
-    outcome = await estimate(body.transcription, gateway=gateway, settings=settings)
+    version = _resolve_prompt_version(prompt_version, settings, loader)
+    outcome = await estimate(
+        body, version=version, gateway=gateway, settings=settings, loader=loader
+    )
     if isinstance(outcome, QueryError):
         raise _http_error(outcome)
 
@@ -100,6 +144,7 @@ async def create_estimation(
         provider=result.provider,
         fallback_used=result.fallback_used,
         cache_hit=result.cache_hit,
+        prompt_version=outcome.prompt_version,
         usage=TokenUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens),
         finish_reason=outcome.finish_reason,
         latency_ms=result.latency_ms,

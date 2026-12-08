@@ -14,6 +14,7 @@ from app import __version__
 from app.config import AppEnv, Settings, api_key_variable, get_settings
 from app.context.examples import load_examples
 from app.logging_config import SDK_LOGGERS, RequestIdMiddleware, configure_logging
+from app.prompts.loader import ESTIMATION_USE_CASE, UnknownPromptVersionError, get_prompt_loader
 from app.routers import estimations
 from app.services.llm_gateway import LLMGateway
 
@@ -39,6 +40,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError(f"Falta la variable {variable}: configúrala en .env para arrancar.")
     # Todos los roles de los ejemplos deben tener tarifa: mejor no arrancar que dar 500.
     load_examples(settings.estimation_hourly_rates)
+    # La versión por defecto debe existir: si no, todas las estimaciones fallarían.
+    loader = app.dependency_overrides.get(get_prompt_loader, get_prompt_loader)()
+    try:
+        loader.check_version(ESTIMATION_USE_CASE, settings.estimation_prompt_version)
+    except UnknownPromptVersionError as exc:
+        raise RuntimeError(f"ESTIMATION_PROMPT_VERSION no es válida: {exc}") from exc
     # Después del arranque de uvicorn, para que sus loggers también pasen por el formato común.
     configure_logging(settings)
 

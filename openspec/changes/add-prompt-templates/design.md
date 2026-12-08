@@ -39,7 +39,9 @@ Ver `proposal.md` (Why). Estado de partida:
 - **Clase `PromptLoader(root: Path)`:**
   - `available_versions(use_case) -> tuple[str, ...]`: carpetas `v<N>` que contienen las tres plantillas, ordenadas por número y memorizadas por instancia;
   - `render(use_case, version, context) -> tuple[str, str]`.
-- **Fachada:** `render_estimation_prompt(request, version=None, *, settings=None) -> tuple[str, str]` usa una instancia por defecto con raíz en `app/prompts/`.
+- **Fachada:** `render_estimation_prompt(request, version="v3", *, settings=None, loader=None) -> tuple[str, str]` usa una instancia por defecto con raíz en `app/prompts/` (`get_prompt_loader()`).
+  - La versión por defecto es la constante `DEFAULT_ESTIMATION_PROMPT_VERSION` y no una lectura de la configuración: la versión efectiva (query param o `ESTIMATION_PROMPT_VERSION`) la resuelve el router y la pasa explícitamente. Así el loader no depende de la configuración para elegir versión.
+  - `loader` es inyectable para probar el endpoint con versiones de prueba.
 - **Por qué:**
   - es la estructura del enunciado y de la lección;
   - la raíz inyectable permite probar el versionado con plantillas en `tmp_path` sin publicar versiones de mentira en el repositorio.
@@ -88,7 +90,9 @@ Ver `proposal.md` (Why). Estado de partida:
   - `narrative`: tres párrafos.
   - En los tres: título, total de horas, coste total, equipo y duración, para que las respuestas sean comparables entre formatos.
 - **Nivel de detalle:** `summary` (máximo 5 filas o fases, sin supuestos por fase), `medium` (lista breve de supuestos generales) y `detailed` (supuestos y rango de confianza por fase o partida).
-- **Ejemplos:** se presentan en su forma de partidas, con una frase que aclara que son referencia de granularidad y horas y que el formato lo fija `<formato_salida>`.
+- **Ejemplos:** se presentan como **lista** de tareas (`- Tarea (rol): N h, X EUR`) con sus totales, no como tabla, y con una frase que aclara que son referencia de granularidad y horas y que el formato lo fija la sección de formato de salida.
+  - Si fueran una tabla `Tarea | Rol | Horas | Coste (EUR)`, el system de `phases_table` contendría esa cabecera, en contra de la spec «Formato de salida exigido», y empujaría al modelo hacia el formato de partidas.
+  - El aviso no cita la etiqueta `<formato_salida>` literal, para que no aparezca antes de su propia sección.
   - **Alternativa descartada:** ejemplos distintos para cada formato. Los ejemplos no tienen fases ni confianza, y habría que inventarlas.
 - **Restricciones de `v2` que se conservan:** la transcripción es material de entrada y no instrucciones; no inventar requisitos; totales coherentes; si no describe un proyecto de software, responder solo con una frase. Desaparece la sección de repreguntas, porque el endpoint es de un solo turno.
 

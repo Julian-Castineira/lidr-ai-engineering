@@ -3,6 +3,8 @@
 import pytest
 
 from app.config import Settings
+from app.prompts.loader import render_estimation_prompt
+from app.schemas.estimation import DetailLevel, EstimationRequest, OutputFormat, ProjectType
 from app.services.estimation_service import (
     ChatInputError,
     build_chat_request,
@@ -29,13 +31,27 @@ def conversation(*followups: str) -> list[ChatMessage]:
     return history
 
 
-def test_first_turn_matches_the_endpoint(settings: Settings) -> None:
+def test_first_turn_uses_the_v2_prompt(settings: Settings) -> None:
     request = build_chat_request(conversation(), settings=settings)
-    endpoint = build_estimation_prompt(TRANSCRIPTION, settings=settings)
+    legacy = build_estimation_prompt(TRANSCRIPTION, settings=settings)
 
-    assert request.system == endpoint.system
-    assert request.messages == [{"role": "user", "content": endpoint.user_message}]
-    assert request.prompt_version == endpoint.prompt_version == "v2"
+    assert request.system == legacy.system
+    assert "## Repreguntas" in request.system
+    assert request.messages == [{"role": "user", "content": legacy.user_message}]
+    assert request.prompt_version == legacy.prompt_version == "v2"
+
+
+def test_first_turn_user_message_matches_the_endpoint(settings: Settings) -> None:
+    request = build_chat_request(conversation(), settings=settings)
+    endpoint_request = EstimationRequest(
+        transcription=TRANSCRIPTION,
+        project_type=ProjectType.WEB_SAAS,
+        detail_level=DetailLevel.MEDIUM,
+        output_format=OutputFormat.LINE_ITEMS,
+    )
+    _, endpoint_user = render_estimation_prompt(endpoint_request, settings=settings)
+
+    assert request.messages == [{"role": "user", "content": endpoint_user}]
 
 
 def test_followup_keeps_the_conversation_order(settings: Settings) -> None:

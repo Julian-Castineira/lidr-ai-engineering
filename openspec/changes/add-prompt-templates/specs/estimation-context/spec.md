@@ -43,6 +43,22 @@ El prompt de la estimación SHALL cargarse de plantillas versionadas del reposit
 - **WHEN** se carga la versión `v2` del prompt para el chat
 - **THEN** su contenido es el mismo que se entregó en la Sesión 3
 
+### Requirement: Conversación del chat de estimación
+El sistema SHALL construir los mensajes de una conversación de estimación tomando como primer turno de usuario la transcripción, delimitada igual que en el endpoint, y como turnos siguientes las repreguntas tal cual, alternando con las respuestas previas del asistente. El system prompt del chat es el de la versión `v2`, con su sección de repreguntas, y no el de la versión vigente del endpoint.
+
+#### Scenario: Primer turno
+- **WHEN** se construye la conversación con solo una transcripción
+- **THEN** hay un único mensaje de usuario con la transcripción delimitada en `<transcripcion>`, idéntico al del endpoint para esa transcripción, y el system prompt es el de la versión `v2`
+
+#### Scenario: Repregunta
+- **GIVEN** una transcripción, su estimación y la repregunta «¿y sin el blog?»
+- **WHEN** se construye la conversación
+- **THEN** los mensajes son, en orden, la transcripción delimitada (usuario), la estimación (asistente) y «¿y sin el blog?» (usuario)
+
+#### Scenario: Etiqueta de cierre en una repregunta
+- **WHEN** una repregunta contiene la etiqueta de cierre del delimitador de la transcripción
+- **THEN** la repregunta se envía sin poder cerrar ningún bloque de transcripción, igual que se neutraliza en la propia transcripción
+
 ## ADDED Requirements
 
 ### Requirement: Parámetros tipados de la estimación

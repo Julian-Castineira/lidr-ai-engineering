@@ -1,4 +1,9 @@
-"""Estimación de proyectos con arquitectura CAG: contexto precargado + una llamada al LLM."""
+"""Estimación de proyectos con arquitectura CAG: contexto precargado + una llamada al LLM.
+
+El endpoint compone el prompt con las plantillas Jinja2 versionadas (`app/prompts/loader.py`).
+El chat usa todavía el prompt `v2` (`estimation_system.v2.md`, con su sección de repreguntas),
+que se retira cuando el formulario sustituya al chat.
+"""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,15 +16,21 @@ import structlog
 
 from app.config import Settings, get_settings
 from app.context.examples import ESTIMATION_EXAMPLES, format_eur, load_examples, render_example
-from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS
+from app.prompts.loader import (
+    TRANSCRIPTION_TAG,
+    PromptLoader,
+    neutralize_closing_tag,
+    render_estimation_prompt,
+)
+from app.schemas.estimation import MIN_TRANSCRIPTION_CHARS, EstimationRequest
 from app.services.llm_gateway import LLMGateway
 from app.services.schemas import ChatMessage, QueryError, QueryResult
 
 logger = structlog.get_logger(__name__)
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
-PROMPT_VERSION = "v2"
-TRANSCRIPTION_TAG = "transcripcion"
+# Prompt del chat (string.Template): no es la versión del endpoint, que sale de las plantillas.
+CHAT_PROMPT_VERSION = "v2"
 
 FinishReason = Literal["stop", "length", "other"]
 
@@ -63,27 +74,28 @@ def to_finish_reason(stop_reason: str | None) -> FinishReason:
 
 
 async def estimate(
-    transcription: str,
+    request: EstimationRequest,
     *,
+    version: str,
     gateway: LLMGateway,
     settings: Settings | None = None,
+    loader: PromptLoader | None = None,
 ) -> EstimationOutcome | QueryError:
-    """Construye el contexto CAG, consulta al LLM a través de la pasarela (con fallback) y
-    registra las métricas de la llamada.
+    """Renderiza las plantillas de `version` con los parámetros de la petición y consulta al LLM
+    a través de la pasarela (con fallback), con system y user separados. Registra las métricas.
 
     Nunca registra la transcripción ni la estimación (pueden contener datos personales).
+    Lanza `UnknownPromptVersionError` si `version` no existe: el router la valida antes.
     """
     settings = settings or get_settings()
-    prompt = build_estimation_prompt(transcription, settings=settings)
-    result = await gateway.acomplete(
-        [{"role": "user", "content": prompt.user_message}], system=prompt.system
-    )
+    system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
+    result = await gateway.acomplete([{"role": "user", "content": user}], system=system)
     if isinstance(result, QueryError):
         logger.warning(
             "estimation_failed",
             error_type=result.error_type,
             status_code=result.status_code,
-            prompt_version=prompt.prompt_version,
+            prompt_version=version,
         )
         return result
 
@@ -92,11 +104,9 @@ async def estimate(
         "estimation_completed",
         **_metrics(result),
         finish_reason=finish_reason,
-        prompt_version=prompt.prompt_version,
+        prompt_version=version,
     )
-    return EstimationOutcome(
-        result=result, finish_reason=finish_reason, prompt_version=prompt.prompt_version
-    )
+    return EstimationOutcome(result=result, finish_reason=finish_reason, prompt_version=version)
 
 
 @lru_cache
@@ -116,15 +126,11 @@ def _examples_section(num_examples: int, settings: Settings) -> str:
     return "\n## Ejemplos\n\n" + "\n\n---\n\n".join(blocks) + "\n"
 
 
-def _neutralize_closing_tag(text: str) -> str:
-    # La etiqueta de cierre dentro del texto no debe poder cerrar el bloque antes de tiempo.
-    return text.replace(f"</{TRANSCRIPTION_TAG}>", f"</ {TRANSCRIPTION_TAG}>")
-
-
 def _user_message(transcription: str) -> str:
+    # Mismo texto que app/prompts/estimation/v3/user.j2 (un test lo comprueba).
     return (
         "Estima el proyecto descrito en esta transcripción de reunión:\n\n"
-        f"<{TRANSCRIPTION_TAG}>\n{_neutralize_closing_tag(transcription)}\n"
+        f"<{TRANSCRIPTION_TAG}>\n{neutralize_closing_tag(transcription)}\n"
         f"</{TRANSCRIPTION_TAG}>"
     )
 
@@ -135,7 +141,7 @@ def build_system_prompt(
     use_examples: bool = True,
     settings: Settings | None = None,
 ) -> str:
-    """System prompt vigente (rol, tarifas, ejemplos, formato y restricciones)."""
+    """System prompt del chat, `v2` (rol, tarifas, ejemplos, formato, repreguntas)."""
     settings = settings or get_settings()
     available = len(ESTIMATION_EXAMPLES)
     if not 0 <= num_examples <= available:
@@ -147,7 +153,7 @@ def build_system_prompt(
         f"- {role}: {format_eur(rate)} EUR/h"
         for role, rate in settings.estimation_hourly_rates.items()
     )
-    return _load_template(PROMPT_VERSION).substitute(
+    return _load_template(CHAT_PROMPT_VERSION).substitute(
         rates=rates,
         examples=_examples_section(num_examples if use_examples else 0, settings),
     )
@@ -170,7 +176,7 @@ def build_estimation_prompt(
     return EstimationPrompt(
         system=system,
         user_message=_user_message(transcription),
-        prompt_version=PROMPT_VERSION,
+        prompt_version=CHAT_PROMPT_VERSION,
     )
 
 
@@ -202,7 +208,7 @@ def build_chat_request(
     """Mensajes del chat: la transcripción delimitada como primer turno y después las repreguntas.
 
     `history` es la conversación tal como la ve el usuario, terminada en su nuevo mensaje.
-    El system prompt es el mismo que el del endpoint. Lanza `ChatInputError` si la
+    El system prompt es el `v2` del chat. Lanza `ChatInputError` si la
     entrada incumple algún límite, sin llamar al LLM.
     """
     settings = settings or get_settings()
@@ -231,7 +237,7 @@ def build_chat_request(
                     "La repregunta no puede superar los "
                     f"{_thousands(settings.chat_max_followup_chars)} caracteres."
                 )
-            messages.append({"role": "user", "content": _neutralize_closing_tag(content)})
+            messages.append({"role": "user", "content": neutralize_closing_tag(content)})
         else:
             messages.append({"role": "assistant", "content": content})
 
