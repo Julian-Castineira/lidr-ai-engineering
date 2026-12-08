@@ -100,7 +100,7 @@
 ## 7. Verificación final
 
 - [x] 7.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy app experiments streamlit_app.py`, y comprobar que todo pasa. Anotar el número de tests antes (504) y después: 495 en verde (se retiran los tests del chat y de los prompts v1/v2 y se añaden los del formulario, el cliente y el endpoint en streaming) y 12 `live` excluidos.
-- [ ] 7.2 Levantar `uv run uvicorn app.main:app` y `uv run streamlit run streamlit_app.py` y comprobar a mano:
+- [x] 7.2 Levantar `uv run uvicorn app.main:app` y `uv run streamlit run streamlit_app.py` y comprobar a mano:
   - una estimación real con cada `output_format`, con pintado progresivo, métricas y `request_id`;
   - el mismo `request_id` en los registros del servicio;
   - una segunda petición idéntica sale de la caché;
@@ -108,7 +108,7 @@
   - si se corta la conexión a mitad del stream, el servicio no falla y su registro queda coherente.
 
   Anotar latencia, tokens y coste para la memoria de la sesión.
-- [ ] 7.3 Definition of Done:
+- [x] 7.3 Definition of Done:
   - tests nuevos en verde y sin regresiones;
   - README, `.env.example`, `CLAUDE.md` y el `context` de OpenSpec al día;
   - specs coherentes con el código, con `openspec validate --strict` en verde.
