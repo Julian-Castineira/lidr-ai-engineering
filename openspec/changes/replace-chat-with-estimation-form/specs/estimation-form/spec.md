@@ -18,12 +18,22 @@ El sistema SHALL ofrecer una interfaz web, lanzable con un único comando desde 
 - **THEN** las opciones se muestran en español (por ejemplo, «Aplicación móvil») y se envía el valor del contrato (`mobile_app`)
 
 ### Requirement: Estimación a través del servicio HTTP
-Al enviar el formulario, la interfaz SHALL llamar a `POST /api/v1/estimate` del servicio configurado con la transcripción y los tres parámetros elegidos, y mostrar la estimación devuelta como Markdown. La interfaz MUST NOT llamar directamente a ningún proveedor de LLM ni necesitar sus API keys. Mientras espera la respuesta SHALL mostrar un indicador de progreso.
+Al enviar el formulario, la interfaz SHALL llamar al endpoint de estimación en streaming del servicio configurado con la transcripción y los tres parámetros elegidos, y mostrar la estimación como Markdown a medida que llegan los fragmentos. Al terminar, la estimación mostrada SHALL ser la del evento final del servicio. La interfaz MUST NOT llamar directamente a ningún proveedor de LLM ni necesitar sus API keys.
 
 #### Scenario: Estimación correcta
-- **GIVEN** un servicio que responde 200 con una estimación
+- **GIVEN** un servicio que responde con una estimación en varios fragmentos y un evento final
 - **WHEN** el usuario pega una transcripción, elige `data_pipeline`, `detailed` y `phases_table` y envía el formulario
-- **THEN** el servicio recibe un cuerpo con esa transcripción y esos tres valores, y la interfaz muestra la estimación devuelta
+- **THEN** el servicio recibe un cuerpo con esa transcripción y esos tres valores, y la interfaz muestra la estimación completa
+
+#### Scenario: Pintado progresivo
+- **GIVEN** un servicio que envía la estimación en varios fragmentos
+- **WHEN** el usuario envía el formulario
+- **THEN** los fragmentos se muestran a medida que llegan, sin esperar al evento final
+
+#### Scenario: Fallo a mitad de la estimación
+- **GIVEN** un servicio que envía fragmentos y después un evento `error`
+- **WHEN** el usuario envía el formulario
+- **THEN** se muestra el mensaje del error, el texto parcial no queda como estimación y el panel no muestra métricas de ese envío
 
 #### Scenario: Interfaz sin API keys
 - **GIVEN** un entorno sin `ANTHROPIC_API_KEY` ni `GEMINI_API_KEY` en el proceso de la interfaz y un servicio que responde 200
@@ -35,7 +45,7 @@ Al enviar el formulario, la interfaz SHALL llamar a `POST /api/v1/estimate` del 
 - **THEN** se muestra un aviso que pide la transcripción y no se llama al servicio
 
 ### Requirement: Métricas de la última estimación
-Tras una estimación correcta, la interfaz SHALL mostrar en un panel lateral los datos de esa respuesta: proveedor y modelo, si respondió el respaldo, si salió de la caché, la versión del prompt, los tokens de entrada y de salida, la latencia, el coste en USD (o «n/d» si es nulo), el motivo de finalización y el identificador de la petición. Sin estimaciones todavía, el panel SHALL indicarlo en lugar de mostrar métricas.
+Tras una estimación correcta, la interfaz SHALL mostrar en un panel lateral los datos del evento final de esa respuesta: proveedor y modelo, si respondió el respaldo, si salió de la caché, la versión del prompt, los tokens de entrada y de salida, la latencia, el coste en USD (o «n/d» si es nulo), el motivo de finalización y el identificador de la petición. Sin estimaciones todavía, el panel SHALL indicarlo en lugar de mostrar métricas.
 
 #### Scenario: Métricas de la respuesta
 - **GIVEN** un servicio que responde con `provider` `anthropic`, `model` `claude-haiku-5-5`, `prompt_version` `v3`, 4.000 tokens de entrada, 1.500 de salida y un coste
@@ -57,7 +67,7 @@ Tras una estimación correcta, la interfaz SHALL mostrar en un panel lateral los
 - **THEN** se muestra la estimación con un aviso de que puede estar incompleta
 
 ### Requirement: Presentación de errores del servicio
-Cuando la estimación falla, la interfaz SHALL mostrar un aviso sin detalles internos del servicio ni del proveedor: el mensaje que devuelve el servicio en sus errores 422, 502, 503 y 504, y un aviso propio cuando el servicio no responde, tarda más que el timeout de la interfaz o devuelve una respuesta inesperada. Tras un fallo, la interfaz MUST NOT seguir mostrando la estimación ni las métricas de un envío anterior.
+Cuando la estimación falla, la interfaz SHALL mostrar un aviso sin detalles internos del servicio ni del proveedor: el mensaje que devuelve el servicio en sus errores 422 y en sus eventos `error`, y un aviso propio cuando el servicio no responde, tarda más que el timeout de la interfaz o devuelve una respuesta inesperada. Tras un fallo, la interfaz MUST NOT seguir mostrando la estimación ni las métricas de un envío anterior.
 
 #### Scenario: Servicio caído
 - **GIVEN** que no hay ningún servicio escuchando en la URL configurada
@@ -70,7 +80,7 @@ Cuando la estimación falla, la interfaz SHALL mostrar un aviso sin detalles int
 - **THEN** se muestra el mensaje de validación del servicio y no se muestra ninguna estimación
 
 #### Scenario: Proveedor no disponible
-- **GIVEN** un servicio que responde 503 con `detail.message` «Ningún proveedor de IA está disponible. Inténtalo más tarde.» (`all_providers_failed`)
+- **GIVEN** un servicio que envía un evento `error` con `error_type` `all_providers_failed` y el mensaje «Ningún proveedor de IA está disponible. Inténtalo más tarde.»
 - **WHEN** el usuario envía el formulario
 - **THEN** se muestra ese mensaje y el panel no muestra métricas de esa petición
 
@@ -80,7 +90,7 @@ Cuando la estimación falla, la interfaz SHALL mostrar un aviso sin detalles int
 - **THEN** se muestra un aviso genérico de error del servicio
 
 #### Scenario: Timeout de la interfaz
-- **GIVEN** un servicio que no responde dentro del timeout configurado de la interfaz
+- **GIVEN** un servicio que no termina la estimación dentro del timeout configurado de la interfaz
 - **WHEN** el usuario envía el formulario
 - **THEN** se muestra un aviso de que el servicio ha tardado demasiado
 

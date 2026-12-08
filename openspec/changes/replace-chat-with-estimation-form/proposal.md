@@ -13,7 +13,13 @@ El ejercicio de la Sesión 4 pide una interfaz con los parámetros como controle
   - tres selectores (`project_type`, `detail_level`, `output_format`) con etiquetas en español;
   - un botón «Estimar».
 
-  El formulario llama por HTTP a `POST /api/v1/estimate` del servicio FastAPI, que hay que tener levantado, y muestra la estimación en Markdown. La barra lateral muestra las métricas de la respuesta: proveedor, modelo, respaldo, caché, versión del prompt, tokens, latencia, coste, motivo de finalización y `request_id`.
+  El formulario llama por HTTP al nuevo endpoint en streaming del servicio FastAPI, que hay que tener levantado, y pinta la estimación en Markdown a medida que se genera, como hacía el chat. La barra lateral muestra las métricas de la respuesta: proveedor, modelo, respaldo, caché, versión del prompt, tokens, latencia, coste, motivo de finalización y `request_id`.
+- Nuevo endpoint `POST /api/v1/estimate/stream`, que admite el mismo cuerpo, la misma validación y el mismo `?prompt_version` que `POST /api/v1/estimate`. Responde con Server-Sent Events:
+  - `delta`, con cada fragmento de texto;
+  - `done`, con la respuesta completa y sus métricas, el mismo contrato que `EstimationResponse`;
+  - `error`, con `error_type` y `message` si la estimación falla una vez abierto el stream.
+
+  Los errores de validación siguen siendo un 422 antes de abrir el stream. `POST /api/v1/estimate` no cambia.
 - La interfaz deja de importar la pasarela y los servicios. Solo usa la configuración (URL del servicio y timeout) y un cliente HTTP. Sin API keys: las necesita el servicio, no la interfaz.
 - Cada envío genera un `request_id`, lo manda en `X-Request-ID` y lo muestra, de modo que la petición se sigue en los registros del servicio.
 - Errores:
@@ -25,12 +31,11 @@ El ejercicio de la Sesión 4 pide una interfaz con los parámetros como controle
   - en `estimation_service.py`: `build_chat_request`, `build_estimation_prompt`, `build_system_prompt`, `log_chat_turn`, `ChatInputError`, `ChatRequest`, `EstimationPrompt` y `CHAT_PROMPT_VERSION`;
   - `app/prompts/estimation_system.v1.md` y `v2.md`, y con ellos `string.Template`;
   - `render_example`, que solo usaba el prompt `v2`.
-- La pasarela conserva su consulta en streaming (capacidad `llm-gateway`), aunque deja de tener un consumidor en la aplicación.
+- La consulta en streaming de la pasarela (capacidad `llm-gateway`) pasa a usarla el nuevo endpoint, con caché y respaldo incluidos.
 - Dependencia: `httpx` pasa a ser dependencia directa. Ya está instalada como transitiva (0.29.0), y su `MockTransport` permite probar la interfaz sin red. **Requiere tu aprobación.**
 
 ### Fuera de alcance
 
-- Respuesta en streaming del endpoint: la interfaz muestra un indicador de progreso mientras espera, de 7 a 10 s según las pruebas del cambio anterior.
 - Selector de versión del prompt en la interfaz: la versión se elige con `?prompt_version` en la API.
 - Mostrar el system prompt o los ejemplos en la interfaz: vive en el servicio, y la respuesta ya informa de `prompt_version`.
 - Repreguntas sobre una estimación, salida JSON, guardrails, caché semántica y `reference_projects`.
@@ -44,6 +49,7 @@ El ejercicio de la Sesión 4 pide una interfaz con los parámetros como controle
 
 ### Modified Capabilities
 
+- `estimation-api`: se añade el endpoint de estimación en streaming (SSE).
 - `estimation-chat`: se retiran todos sus requisitos y la capacidad desaparece, sustituida por `estimation-form`.
 - `estimation-context`:
   - se retiran los requisitos del chat («Conversación del chat de estimación», «Límites de la conversación del chat» e «Instrucciones para repreguntas») y «Selección de ejemplos parametrizable», que solo admitía el constructor `v2`;
@@ -56,17 +62,17 @@ El ejercicio de la Sesión 4 pide una interfaz con los parámetros como controle
 | Capa | Ficheros |
 |---|---|
 | Interfaz | `streamlit_app.py`, reescrito como formulario y cliente HTTP |
-| Servicio | `app/services/estimation_service.py`, que queda solo con `estimate` y las métricas; `app/context/examples.py`, sin `render_example` |
+| Servicio | `app/routers/estimations.py` (endpoint de streaming); `app/services/estimation_service.py`, que queda con `estimate`, la nueva estimación en streaming y las métricas; `app/context/examples.py`, sin `render_example` |
 | Prompts | `app/prompts/estimation_system.v1.md` y `.v2.md` (eliminados) |
 | Configuración | `app/config.py` y `.env.example` (`CHAT_*` fuera, `ESTIMATION_API_*` dentro) |
 | Dependencias | `pyproject.toml` y `uv.lock` (`httpx` directa) |
 | Tests | Se reescribe `tests/unit/test_streamlit_app.py` con `AppTest` y `httpx.MockTransport`. Se eliminan `test_chat_request.py`, `test_chat_logging.py` y `test_estimation_prompt.py`. Se ajustan `test_config.py` y `test_examples.py` |
 | Docs | README (sección de la interfaz, tabla de eventos y variables), `CLAUDE.md` y `context` de `openspec/config.yaml` |
 
-- **API pública:** el contrato de `POST /api/v1/estimate` no cambia.
+- **API pública:** el contrato de `POST /api/v1/estimate` no cambia. Se añade `POST /api/v1/estimate/stream`, sin dependencias nuevas: el soporte de SSE es nativo de FastAPI 0.165.
 - **Modelo y coste:** el mismo, `claude-haiku-5-5` vía la pasarela con respaldo `gemini-3.5-flash-lite`. Cada estimación desde la interfaz cuesta lo mismo que una del endpoint: unos 0,001-0,0015 USD y 7-10 s.
 - **Calidad:** no cambia, porque el prompt es el `v3` ya evaluado. La calidad de la interfaz se comprueba con los tests de `AppTest` y con una prueba manual con el servicio real.
 - **Riesgos:**
   - la interfaz ya no funciona sin el servicio levantado; se mitiga con un aviso claro y la instrucción en el README;
-  - se pierde el streaming; es una pérdida aceptada, se recupera en un cambio futuro con un endpoint en streaming.
+  - un fallo a mitad del stream llega cuando el estado HTTP ya es 200; se mitiga con el evento `error`, y la interfaz descarta el texto parcial.
 - **Rollback:** revertir el merge del cambio. No hay datos ni migraciones.

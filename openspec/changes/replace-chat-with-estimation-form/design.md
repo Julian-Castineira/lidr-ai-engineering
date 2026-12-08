@@ -20,18 +20,24 @@
   - Los prompts `estimation_system.v1.md` y `v2.md`.
   - `experiments/` no usa nada de lo anterior; lo he comprobado con grep.
 - **Cliente HTTP.** `httpx` 0.29.0 ya está instalado como dependencia transitiva y ofrece `MockTransport` para probar sin red.
+- **Streaming en la pasarela.** `GatewayStream` es un iterador síncrono de fragmentos de texto. Gestiona la caché (si acierta, reproduce el texto palabra a palabra), los reintentos y el respaldo antes del primer fragmento, y deja `result` con un `QueryResult` o un `QueryError` al agotarse.
+- **SSE en FastAPI.** FastAPI 0.165 tiene SSE nativo (`fastapi.sse.EventSourceResponse` y `ServerSentEvent`), con ping de keep-alive cada 15 s y las cabeceras `Cache-Control: no-cache` y `X-Accel-Buffering: no`. Un prototipo confirmó tres cosas:
+  - una dependencia que lanza `RequestValidationError` devuelve un 422 normal antes de abrir el stream;
+  - el `request_id` del middleware llega al generador síncrono, que se ejecuta en el threadpool;
+  - `data` se codifica en JSON, así que los saltos de línea de un fragmento no rompen el formato SSE.
 
 ## Goals / Non-Goals
 
 **Goals:**
 - Una sola ruta de estimación, la del endpoint, con un único prompt vigente (`v3`).
 - Una interfaz que sea un cliente fino de la API, sin lógica de negocio ni API keys, y probable sin red.
+- Conservar el pintado progresivo del chat mediante un endpoint en streaming que respete la validación, la caché, el respaldo y los registros del endpoint actual.
 - Trazabilidad de cada envío de la interfaz hasta los registros del servicio.
 - Eliminar el código, la configuración, los prompts y los requisitos del chat sin dejar referencias colgando.
 
 **Non-Goals:**
-- El streaming del endpoint, un selector de versión del prompt y la vista del system prompt en la interfaz (ver la propuesta).
-- Cambiar el contrato del endpoint, la pasarela, la caché o las plantillas `v3`.
+- Un selector de versión del prompt y la vista del system prompt en la interfaz (ver la propuesta).
+- Cambiar el contrato de `POST /api/v1/estimate`, la pasarela, la caché o las plantillas `v3`.
 
 ## Decisions
 
@@ -39,7 +45,7 @@
 
 **Decisión.** Se crea el paquete nuevo `app/ui/` con `estimation_client.py`, que contiene:
 - `EstimationClient`: envuelve un `httpx.Client` con `base_url`, timeout y un `transport` inyectable;
-- `estimate(request: EstimationRequest, *, request_id: str) -> EstimationSuccess | EstimationFailure`;
+- `stream_estimate(request: EstimationRequest, *, request_id: str) -> EstimationStream`. `EstimationStream` es un iterador de fragmentos de texto, compatible con `st.write_stream`, que al agotarse deja en `outcome` el resultado. Sigue el mismo patrón que `GatewayStream`;
 - `EstimationSuccess(response: EstimationResponse, request_id: str)`, que conserva el `request_id` de la cabecera de respuesta;
 - `EstimationFailure(kind, message)`, con `kind` en `unreachable`, `timeout`, `validation`, `service` o `unexpected`;
 - las etiquetas en español de los tres enums (`PROJECT_TYPE_LABELS`, `DETAIL_LEVEL_LABELS` y `OUTPUT_FORMAT_LABELS`).
@@ -54,7 +60,7 @@
 
 ### 2. Reutilizar los contratos `EstimationRequest` y `EstimationResponse`
 
-**Decisión.** El cliente serializa `EstimationRequest` con `model_dump(mode="json")` y valida la respuesta 200 con `EstimationResponse.model_validate`. Si la validación falla, devuelve `EstimationFailure(kind="unexpected")`.
+**Decisión.** El cliente serializa `EstimationRequest` con `model_dump(mode="json")`. Valida el evento `done` con `EstimationResponse.model_validate` y el evento `error` con `ErrorDetail`. Si la validación falla, devuelve `EstimationFailure(kind="unexpected")`.
 
 **Alternativa.** Duplicar el contrato en un `TypedDict` de la interfaz. Lo descarto porque permitiría que interfaz y servicio divergieran sin que fallara ningún test.
 
@@ -65,10 +71,11 @@
 | `httpx.ConnectError` (servicio caído o URL errónea) | `unreachable` | «El servicio de estimación no responde en `<URL>`. Levántalo con `uv run uvicorn app.main:app`.» |
 | `httpx.TimeoutException` | `timeout` | «El servicio ha tardado más de N s. Vuelve a intentarlo: si la estimación terminó, saldrá de la caché.» |
 | 422 con `detail` lista (validación de FastAPI) | `validation` | Los `msg` de cada error, precedidos del campo (`loc` sin `body`/`query`) |
-| 422, 502, 503 o 504 con `detail` objeto (`error_type`, `message`) | `service` | `detail.message` tal cual (los mensajes genéricos de `ERROR_MESSAGES`) |
-| Otro estado, JSON inválido o cuerpo que no valida | `unexpected` | «Respuesta inesperada del servicio (HTTP N).» |
+| Evento `error` (`error_type`, `message`), antes o a mitad del texto | `service` | `message` tal cual (los mensajes genéricos de `ERROR_MESSAGES`); el texto parcial se descarta |
+| 422 con `detail` objeto (por compatibilidad con el contrato de errores) | `service` | `detail.message` |
+| Otro estado, JSON inválido, evento desconocido o stream que termina sin `done` ni `error` | `unexpected` | «Respuesta inesperada del servicio (HTTP N).» |
 
-La forma de `detail` decide el caso, no solo el código de estado: el 422 de negativa del modelo trae un objeto y el de validación una lista.
+Los errores del proveedor no llegan como códigos HTTP: el stream ya está abierto con 200, así que llegan como evento `error`. Antes de abrir el stream solo hay errores de validación (422 con `detail` lista).
 
 **Alternativa.** Traducir los mensajes en inglés de Pydantic. Lo descarto por alcance: el servicio es la fuente de los mensajes y la interfaz los muestra tal cual. El caso más común, la transcripción vacía, lo filtra antes la propia interfaz con un aviso en español, sin llamar al servicio.
 
@@ -82,7 +89,7 @@ Se eliminan `chat_max_turns` y `chat_max_followup_chars`.
 
 **Alternativa.** `AnyHttpUrl` de Pydantic. Lo descarto porque normaliza la URL añadiendo una barra final, y eso complica el `base_url` sin aportar nada en una URL local.
 
-**Por qué 180 s.** El peor caso teórico del servicio es de unos 6 minutos. Por proveedor hay 1 + `LLM_MAX_RETRIES` (2) intentos de hasta `LLM_TIMEOUT_S` (60 s) cada uno, más el backoff, y dos proveedores en la cadena. Ningún usuario espera tanto: 180 s es un límite de espera de la interfaz, no del servicio. Si salta el timeout:
+**Por qué 180 s y cómo se mide.** Es un plazo total del envío, que el cliente comprueba mientras lee el stream. No se usa el timeout de lectura de httpx porque el ping de keep-alive del servidor (cada 15 s) lo renovaría indefinidamente; el de httpx queda como timeout de conexión y de lectura entre bytes. El peor caso teórico del servicio es de unos 6 minutos. Por proveedor hay 1 + `LLM_MAX_RETRIES` (2) intentos de hasta `LLM_TIMEOUT_S` (60 s) cada uno, más el backoff, y dos proveedores en la cadena. Ningún usuario espera tanto: 180 s es un límite de espera de la interfaz, no del servicio. Si salta el timeout:
 - el servicio puede terminar la estimación y guardarla en la caché;
 - un reenvío idéntico se sirve entonces sin coste.
 
@@ -97,7 +104,7 @@ Se comprueba en la prueba manual, no se asume.
 - tres `st.selectbox`, cuyas `options` son los miembros del enum y cuyo `format_func` es la etiqueta en español;
 - un botón de envío.
 
-Los valores por defecto son `web_saas`, `medium` y `line_items`, el caso más habitual y el de las pruebas del cambio anterior. Mientras espera, la interfaz muestra un `st.spinner`.
+Los valores por defecto son `web_saas`, `medium` y `line_items`, el caso más habitual y el de las pruebas del cambio anterior. La estimación se pinta con `st.write_stream(stream)` y, al terminar, se sustituye por la de `done`. Hasta el primer fragmento, la interfaz muestra un `st.spinner`.
 
 El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 - la estimación y las métricas siguen visibles al volver a pintar la página;
@@ -105,7 +112,7 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 
 **Alternativa.** Controles sueltos fuera de un `st.form`. Lo descarto porque cada cambio de selector repintaría la página, y el formulario agrupa la entrada en un único envío.
 
-**Presentación.** La estimación se muestra con `st.markdown` (sin `unsafe_allow_html`) y la barra lateral reutiliza la presentación de métricas del chat. Se añaden:
+**Presentación.** La estimación se muestra con `st.write_stream` y `st.markdown` (sin `unsafe_allow_html`) y la barra lateral reutiliza la presentación de métricas del chat. Se añaden:
 - `prompt_version`;
 - el `request_id`;
 - el aviso de truncado cuando `finish_reason` es `length`.
@@ -124,7 +131,7 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 - En `estimation_service.py` quedan solo:
   - `FinishReason` y `to_finish_reason`;
   - `EstimationOutcome`;
-  - `estimate`;
+  - `estimate` y la nueva `stream_estimate` (decisión 9);
   - `_metrics`.
 - Se eliminan `render_example` y su uso en tests, porque `example_view` cubre la presentación de las plantillas.
 - Se borran `estimation_system.v1.md` y `.v2.md`.
@@ -134,9 +141,20 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 
 ### 8. Tests
 
+- **`tests/unit/test_estimate_stream_endpoint.py`** (nuevo), con `FakeLiteLLM` en modo stream. Comprueba:
+  - los eventos `delta` y `done` y su concatenación;
+  - el 422 antes del stream, sin llamada;
+  - el `error` antes y a mitad del texto;
+  - la caché;
+  - el registro con `capture_logs`, sin contenido;
+  - el `request_id`;
+  - OpenAPI.
 - **`tests/unit/ui/test_estimation_client.py`** (nuevo), con `httpx.MockTransport` y sin red. Comprueba:
   - el cuerpo y la cabecera enviados;
-  - el parseo del 200;
+  - el parseo de un stream SSE con `delta` y `done`, incluidos fragmentos con saltos de línea y comillas;
+  - el `error` a mitad del stream;
+  - un stream sin evento final;
+  - el plazo total superado;
   - cada fila de la tabla de errores, incluidos los dos 422;
   - `ConnectError` y `TimeoutException` simulados;
   - JSON inválido;
@@ -154,12 +172,38 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 - **Tests ajustados:**
   - `test_config.py` (variables nuevas y eliminadas, y `.env.example`);
   - `test_examples.py` (sin `render_example`).
-- **Sin prueba `live` nueva:** el endpoint ya tiene la suya. La interfaz contra el servicio real se comprueba a mano.
+- **Prueba `live`:** en `tests/live/test_estimate_live.py` se añade una estimación real por el endpoint en streaming. La interfaz contra el servicio real se comprueba a mano.
+
+### 9. Endpoint `POST /api/v1/estimate/stream` con SSE nativo de FastAPI
+
+**Decisión.**
+- **Path operation.** Es una función síncrona generadora con `response_class=EventSourceResponse` y el mismo cuerpo y el mismo `?prompt_version` que el endpoint actual.
+- **Validación antes del stream.** La longitud máxima y la versión del prompt se resuelven en dependencias compartidas por los dos endpoints (`validated_request` y `resolved_prompt_version`), de modo que los 422 se emiten antes de abrir el stream.
+- **Servicio.** `stream_estimate(request, *, version, gateway, settings, loader) -> EstimationStream`:
+  - renderiza las plantillas;
+  - abre `gateway.stream(...)` con el mismo system y el mismo mensaje de usuario que `estimate`, de modo que la caché la comparten los dos endpoints;
+  - itera los fragmentos y, al agotarse, deja en `outcome` un `EstimationOutcome` o un `QueryError`;
+  - registra `estimation_completed` o `estimation_failed` con los mismos campos que `estimate` más `streaming=True`.
+- **Eventos.** El router traduce:
+  - cada fragmento a `ServerSentEvent(event="delta", data=fragmento)`;
+  - el final a `event="done"`, con la `EstimationResponse` completa;
+  - un fallo a `event="error"`, con el `ErrorDetail` y el mensaje genérico de `ERROR_MESSAGES`.
+
+**Alternativas.**
+- *NDJSON con `StreamingResponse`*: es más simple de parsear, pero no es estándar para navegadores ni trae keep-alive ni las cabeceras contra buffering.
+- *`sse-starlette`*: añade una dependencia para algo que FastAPI ya ofrece.
+- *WebSocket*: es bidireccional y no hace falta; complica los tests y el cliente.
+- *Mantener solo `POST /api/v1/estimate` con un spinner*: lo descarta el usuario, porque se pierde el pintado progresivo.
+
+**Contrato y errores.** Una vez abierto el stream, el estado HTTP es 200 y no se puede cambiar. Por eso los fallos del proveedor, antes o durante el texto, viajan como evento `error`; el cliente descarta el texto parcial. Los reintentos y el respaldo siguen ocurriendo en la pasarela antes del primer fragmento, como en el chat. Una vez enviado texto no se cambia de proveedor.
+
+**Desconexión del cliente.** Si el cliente corta la conexión, Starlette deja de consumir el generador. La llamada al proveedor en curso puede terminar en segundo plano y, si termina, la pasarela guarda el resultado en la caché. Se comprueba en la prueba manual, no se asume.
 
 ## Risks / Trade-offs
 
 - **[La interfaz depende del servicio levantado]** → Se mitiga con un aviso con el comando de arranque y con el README, que indica los dos comandos (uvicorn y streamlit).
-- **[Se pierde el streaming: 7-10 s con un spinner]** → Es una pérdida aceptada por alcance; un endpoint en streaming lo recuperaría sin cambiar la interfaz de formulario.
+- **[Fallo a mitad del stream con estado 200]** → Se mitiga con el evento `error` final; el cliente descarta el texto parcial y lo muestra como error. Lo cubren tests del endpoint y del cliente.
+- **[Dos endpoints de estimación]** → Comparten las dependencias de validación, el render, la caché y el formato del registro; sus tests comprueban la equivalencia del contrato `done` con la respuesta de `POST /api/v1/estimate`.
 - **[Mensajes de validación de Pydantic en inglés]** → Se mitigan así:
   - la interfaz filtra en español la transcripción vacía;
   - los límites propios del servicio ya se devuelven en español;
@@ -170,7 +214,7 @@ El último resultado (éxito o fallo) se guarda en `st.session_state.last`:
 
 ## Migration Plan
 
-1. Configuración y cliente con sus tests, mientras el chat sigue funcionando.
+1. Configuración, endpoint en streaming y cliente, con sus tests, mientras el chat sigue funcionando.
 2. Reescritura de `streamlit_app.py` y de sus tests.
 3. Eliminación del código, los prompts, la configuración y los tests del chat.
 4. Documentación.
