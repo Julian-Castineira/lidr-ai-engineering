@@ -75,9 +75,10 @@ routers/sessions.py
 - El turno declara cuatro parámetros `Form(...)`: `transcript`, `project_type`, `detail_level` y `output_format`. FastAPI valida que estén y que los tres parámetros tengan un valor de su lista.
 - Una dependencia recorta los espacios de `transcript` y comprueba su longitud según el turno: 50 caracteres como mínimo si la sesión no tiene turnos completados, 1 en los siguientes, y `ESTIMATION_MAX_TRANSCRIPTION_CHARS` como máximo siempre.
 - Los 422 propios usan `RequestValidationError` con `loc=("body", "transcript")` y sin el campo `input`, como hace hoy `validated_request`.
-- Orden de los errores: 404 (la sesión se resuelve en una dependencia), después 422 y después 409.
+- Orden de los errores: 400 (el cuerpo no se puede leer como formulario), 404 (la sesión se resuelve en una dependencia), 422 y 409.
 - Los parámetros viajan en cada turno: no se guardan en la sesión.
 - El límite por campo del framework (1 MiB) no se cambia. Un formulario mal formado o con un campo mayor responde 400 antes de resolver ninguna dependencia, así que ese 400 se adelanta al 404.
+- Un cuerpo que no se declara como formulario (JSON, texto o sin cuerpo) también responde 400. Lo comprueba `require_form`, la primera dependencia de la ruta, que mira el tipo de contenido antes de resolver la sesión y de validar el identificador. Admite `multipart/form-data`, que es el contrato documentado, y `application/x-www-form-urlencoded`, que `Form(...)` lee igual.
 
 **Por qué.**
 
@@ -85,6 +86,7 @@ routers/sessions.py
 - El mínimo de 50 caracteres en todos los turnos haría imposible una rectificación corta.
 - Con los parámetros por turno, el usuario puede pedir otro formato u otro nivel de detalle a mitad de conversación.
 - El límite de 1 MiB por campo protege al servicio de campos enormes y deja margen: los 60.000 caracteres del máximo por defecto de `transcript` ocupan como mucho 240.000 bytes en UTF-8. Si `ESTIMATION_MAX_TRANSCRIPTION_CHARS` se configura por encima de lo que cabe en 1 MiB, el formulario responde 400 antes de llegar a ese máximo.
+- La comprobación del tipo de contenido es propia porque el framework no falla con un cuerpo que no es un formulario: lo lee como un formulario vacío. Sin ella, un cliente que enviara JSON por error recibiría un 404 o un 422 «falta `transcript`», según exista la sesión, y ninguno le diría qué está mal. La spec pide 400 para todo cuerpo que no se pueda leer como formulario, antes de cualquier otra comprobación.
 
 **Alternativas descartadas.**
 
@@ -397,6 +399,7 @@ El límite depende de la configuración: quien suba `SESSION_MAX_HISTORY_CHARS` 
 - **[Latencia]** La extracción añade entre 1 y 4 s a cada turno sin caché → Se mide en la verificación real; la alternativa en paralelo está descrita en la decisión 10.
 - **[Coste creciente y tramo alto de precio]** La entrada crece con cada turno hasta llenar la ventana, y por encima de 100.000 tokens el modelo principal cuesta 5 veces más → Ventana y presupuesto de caracteres fijados para no llegar al umbral, con un test que vigila la suma (decisión 18). El presupuesto cuenta caracteres, no tokens: un texto muy denso podría acercarse al umbral antes de lo previsto.
 - **[Cuerpo sin límite propio]** → Starlette limita cada campo de un formulario a 1 MiB y el número de campos a 1.000, y responde 400 si se superan. El límite del cuerpo completo llega con `add-session-attachments`.
+- **[Ficheros en un formulario que aún no los admite]** Una parte con nombre de fichero no cuenta para el límite de 1 MiB por campo: el framework la vuelca a un fichero temporal sin tope de tamaño hasta que termina la petición. Enviada con un nombre de campo desconocido se ignora sin avisar, y enviada como `transcript` produce el 422 por defecto del framework, que devuelve el nombre, el tamaño y estructuras internas de la subida, aunque no su contenido (sonda local) → Este cambio no declara campos de fichero. `add-session-attachments`, que los añade, fija el límite del cuerpo y el rechazo limpio de un fichero en un campo que no lo espera.
 - **[Respuesta que no llega al cliente]** Si la conexión se corta después de guardar el turno, el cliente no ve la respuesta y un reenvío duplicaría el mensaje → `GET /sessions/{id}` devuelve `turn_count`, que permite comprobarlo antes de reintentar. Una clave de idempotencia queda fuera de alcance.
 - **[Salida inválida en la caché]** Una extracción completa (`stop`) cuyo JSON no validara quedaría en la caché y fallaría igual hasta caducar → Con el esquema en modo estricto no debería darse en el modelo principal, que es el único cuyas respuestas se guardan; el aviso `invalid_output` lo delataría.
 - **[Coste de la extracción fuera de la respuesta]** `cost_usd` es el de la estimación; el de la extracción solo está en los registros → Documentado en el README. Añadirlo a la respuesta es un cambio aditivo si se quiere.

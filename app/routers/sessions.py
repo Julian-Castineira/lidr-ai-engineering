@@ -3,8 +3,9 @@ main.py.
 
 Orden de los errores de un turno:
 
-1. 400: el formulario no se puede leer o lleva un campo de más de 1 MiB. Lo lanza el framework al
-   leer el cuerpo, antes de resolver ninguna dependencia.
+1. 400: el cuerpo no es un formulario, no se puede leer o lleva un campo de más de 1 MiB. Los dos
+   últimos los lanza el framework al leer el cuerpo, antes de resolver ninguna dependencia; el
+   primero, `require_form`, que es la primera dependencia de la ruta.
 2. 404: la sesión no existe o ha caducado. La resuelve una dependencia, así que se adelanta a la
    validación de los campos.
 3. 422: falta un campo, un parámetro no está en su lista o el mensaje está fuera de límites.
@@ -48,6 +49,9 @@ router = APIRouter(tags=["sesiones"])
 
 # El turno es un formulario multipart porque el mismo endpoint recibirá ficheros adjuntos.
 FORM_MEDIA_TYPE = "multipart/form-data"
+# Cuerpos que el framework lee como formulario. El contrato documentado es multipart; un
+# formulario urlencoded lleva los mismos campos de texto y también se puede leer.
+_READABLE_FORM_MEDIA_TYPES = frozenset({FORM_MEDIA_TYPE, "application/x-www-form-urlencoded"})
 
 # Código HTTP y mensaje de los errores propios de las sesiones.
 _SESSION_ERRORS: dict[SessionErrorType, tuple[int, str]] = {
@@ -68,8 +72,8 @@ TURN_RESPONSES: dict[int | str, dict[str, Any]] = {
     **ERROR_RESPONSES,
     400: {
         "description": (
-            "Formulario ilegible o con un campo de más de 1 MiB. Se comprueba al leer el "
-            "cuerpo, antes que la existencia de la sesión."
+            "El cuerpo no es un formulario, no se puede leer o lleva un campo de más de 1 MiB. "
+            "Se comprueba antes que la existencia de la sesión."
         )
     },
     **NOT_FOUND_RESPONSE,
@@ -105,6 +109,21 @@ async def current_session(
     if session is None:
         raise session_error("session_not_found")
     return session
+
+
+async def require_form(request: Request) -> None:
+    """Responde 400 a un turno cuyo cuerpo no se declara como formulario.
+
+    El framework lee cualquier otro cuerpo (JSON, texto o ninguno) como un formulario vacío, y
+    la respuesta sería un 422 por los cuatro campos que «faltan» o un 404. Es la primera
+    dependencia de la ruta: el 400 se adelanta a la sesión inexistente y a toda validación.
+    """
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type not in _READABLE_FORM_MEDIA_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"El cuerpo del turno debe ser un formulario {FORM_MEDIA_TYPE}.",
+        )
 
 
 def _parameter_description(name: str) -> str | None:
@@ -238,6 +257,7 @@ async def read_session(
     "/sessions/{session_id}/estimate",
     response_model=SessionEstimationResponse,
     responses=TURN_RESPONSES,
+    dependencies=[Depends(require_form)],
     summary="Envía un mensaje a la sesión y devuelve la estimación actualizada",
     description=(
         "Compone el prompt con la memoria vigente del proyecto y consulta al LLM con los turnos "

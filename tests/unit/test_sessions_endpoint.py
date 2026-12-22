@@ -815,6 +815,69 @@ async def test_oversized_field_wins_over_the_unknown_session(serve: Serve) -> No
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize(
+    ("content", "headers"),
+    [
+        (
+            '{"transcript": "Ana Pérez quiere una web"}'.encode(),
+            {"content-type": "application/json"},
+        ),
+        ("Ana Pérez quiere una web".encode(), {"content-type": "text/plain; charset=utf-8"}),
+        (b"", {}),
+    ],
+    ids=["json", "texto", "sin_cuerpo"],
+)
+async def test_body_that_is_not_a_form_is_400(
+    serve: Serve, content: bytes, headers: dict[str, str]
+) -> None:
+    # Sin la comprobación, el framework lo lee como un formulario vacío: 422 por cuatro campos
+    # que «faltan», o 404 si la sesión no existe.
+    api = serve(estimation(), extraction())
+    session_id = await api.create()
+    await api.turn(session_id)
+
+    response = await api.client.post(
+        f"/api/v1/sessions/{session_id}/estimate", content=content, headers=headers
+    )
+
+    assert response.status_code == 400
+    assert "multipart/form-data" in response.json()["detail"]
+    assert "Ana Pérez" not in response.text
+    assert len(api.fake.calls) == 2
+    assert (await api.state(session_id)).json()["turn_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "session_id",
+    [UNKNOWN_SESSION, "no-es-un-uuid"],
+    ids=["sesion_inexistente", "identificador_mal_formado"],
+)
+async def test_body_that_is_not_a_form_wins_over_any_other_check(
+    serve: Serve, session_id: str
+) -> None:
+    api = serve()
+
+    response = await api.client.post(
+        f"/api/v1/sessions/{session_id}/estimate", json={"transcript": TRANSCRIPT, **PARAMS}
+    )
+
+    assert response.status_code == 400
+    assert api.fake.calls == []
+
+
+async def test_urlencoded_form_is_read_as_a_form(serve: Serve) -> None:
+    # El contrato documentado es multipart, pero un formulario urlencoded también es legible.
+    api = serve(estimation(), extraction())
+    session_id = await api.create()
+
+    response = await api.client.post(
+        f"/api/v1/sessions/{session_id}/estimate", data={"transcript": TRANSCRIPT, **PARAMS}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["turn"] == 1
+
+
 # --- Turno atómico -----------------------------------------------------------------------------
 
 

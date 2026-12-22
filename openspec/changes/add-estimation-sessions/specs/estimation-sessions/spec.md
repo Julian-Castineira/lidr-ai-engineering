@@ -160,6 +160,16 @@ Un turno cuyo cuerpo no se puede leer como formulario, o que lleva un campo de m
 - **WHEN** se envía a un UUID desconocido un `transcript` de más de 1 MiB
 - **THEN** la respuesta es 400, no 404
 
+#### Scenario: Cuerpo que no es un formulario
+- **GIVEN** una sesión con un turno completado
+- **WHEN** se le envía un turno con un cuerpo JSON, con un cuerpo de texto o sin cuerpo
+- **THEN** la respuesta es 400 y su cuerpo no contiene el texto enviado
+- **AND** no se realiza ninguna llamada al LLM y la sesión conserva `turn_count` 1
+
+#### Scenario: Cuerpo que no es un formulario antes que cualquier otra comprobación
+- **WHEN** se envía un turno con un cuerpo JSON a un UUID desconocido o a un identificador mal formado
+- **THEN** la respuesta es 400, no 404 ni 422
+
 ### Requirement: Ventana deslizante del historial
 El historial de una sesión SHALL conservar como máximo los `SESSION_MAX_TURNS` turnos completados más recientes (6 por defecto), cada uno con su mensaje de usuario y su estimación. Cada consulta de estimación lleva el system prompt, esos turnos en orden y el mensaje nuevo, de modo que nunca lleva más de `SESSION_MAX_TURNS` turnos anteriores. El system prompt no forma parte del historial: se genera en cada turno y la ventana no puede descartarlo.
 

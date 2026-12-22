@@ -223,12 +223,12 @@ El almacenamiento queda aislado tras el protocolo `SessionStore`, con un único 
 
 | Código | Cuándo | Cuerpo |
 |---|---|---|
-| 400 | El formulario no se puede leer o un campo supera 1 MiB | `{"detail": "…"}`, del framework |
+| 400 | El cuerpo no es un formulario (JSON, texto o vacío), está mal formado o lleva un campo de más de 1 MiB | `{"detail": "…"}`: un mensaje, sin el texto enviado |
 | 404 | La sesión no existe o ha caducado (también en `GET`) | `{"detail": {"error_type": "session_not_found", "message"}}` |
 | 422 | Falta un campo, un parámetro no está en su lista o el mensaje está fuera de límites: mínimo 50 caracteres en el primer turno y 1 en los siguientes, máximo `ESTIMATION_MAX_TRANSCRIPTION_CHARS` en todos | El de validación de FastAPI, sin el texto del mensaje |
 | 409 | La sesión ya tiene un turno en curso; el segundo no se encola | `{"detail": {"error_type": "session_busy", "message"}}` |
 
-Un identificador que no es un UUID da 422. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504). Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
+Un identificador que no es un UUID da 422, salvo que el cuerpo tampoco se pueda leer como formulario: ese 400 se comprueba antes que nada. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504). Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
 
 **Privacidad.**
 
