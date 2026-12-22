@@ -439,6 +439,28 @@ def test_explicit_prompt_version_uses_its_templates(settings: Settings, tmp_path
     assert systems == ["Sistema v3 para web_saas.", "Sistema v4 para web_saas."]
 
 
+def test_previous_prompt_version_can_be_requested_when_the_default_is_newer(
+    settings: Settings,
+) -> None:
+    # Escenario «Versión anterior conservada», con las plantillas reales: aunque la versión por
+    # defecto sea otra, la v3 se pide en la query y es el mismo prompt de siempre.
+    newer_default = settings.model_copy(update={"estimation_prompt_version": "v4"})
+    fake = primary_only(*(make_model_response(ESTIMATION) for _ in range(3)))
+
+    with_v3_default = post(build_client(settings, fake))
+    client = build_client(newer_default, fake)
+    by_default = post(client)
+    explicit = post(client, params={"prompt_version": "v3"})
+
+    versions = [
+        result["body"]["prompt_version"] for result in (with_v3_default, by_default, explicit)
+    ]
+    assert versions == ["v3", "v4", "v3"]
+    systems = [call["messages"][0]["content"] for call in fake.calls]
+    assert systems[2] == systems[0]
+    assert systems[1] != systems[0]
+
+
 def test_default_prompt_version_comes_from_settings(settings: Settings, tmp_path: Path) -> None:
     for version in ("v3", "v4"):
         folder = tmp_path / "estimation" / version

@@ -119,7 +119,7 @@ def test_system_prompt_is_static() -> None:
     assert first == second
 
 
-def test_system_prompt_describes_every_field_with_its_limit() -> None:
+def test_system_prompt_describes_every_field_and_the_limit_of_each_new_value() -> None:
     system, _ = render_memory_prompt(ATLAS, MESSAGE)
 
     fields = re.search(r"<campos>\n(.*?)\n</campos>", system, flags=re.DOTALL)
@@ -133,6 +133,11 @@ def test_system_prompt_describes_every_field_with_its_limit() -> None:
     assert f"{MAX_TECHNOLOGY_CHARS} caracteres como máximo" in described["technologies_added"]
     assert f"{MAX_CONSTRAINT_CHARS} caracteres como máximo" in described["constraints_added"]
     assert f"{MAX_REJECTED_OPTION_CHARS} caracteres como máximo" in described["options_rejected"]
+    # Los campos de bajas no admiten texto nuevo: nombran elementos que ya están en la memoria,
+    # con los límites con los que se guardaron.
+    for removal in ("technologies_removed", "constraints_removed"):
+        assert "de la memoria" in described[removal]
+        assert "caracteres como máximo" not in described[removal]
 
 
 def test_system_prompt_treats_the_message_as_data() -> None:

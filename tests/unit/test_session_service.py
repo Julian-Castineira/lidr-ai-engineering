@@ -376,19 +376,31 @@ async def test_truncated_estimation_is_saved(settings: Settings) -> None:
     assert len(chat.fake.calls) == 2
 
 
+# Un delta completo y válido que cambiaría el nombre del proyecto.
+ORION_UPDATE = MemoryUpdate.empty().model_copy(update={"project_name": "Orión"}).model_dump_json()
+GEMINI_DOWN = make_litellm_error("529", model="gemini-3.5-flash-lite", provider="gemini")
+
+
 @pytest.mark.parametrize(
-    "broken",
+    ("broken", "backup", "reason", "error_type"),
     [
-        make_model_response("esto no es JSON"),
-        make_model_response('{"project_name": "Orión"', finish_reason="length"),
-        make_model_response(None, finish_reason="content_filter"),
-        make_litellm_error("400"),
+        (make_model_response("esto no es JSON"), (), "invalid_output", None),
+        # El JSON llega entero: lo único que lo descarta es el motivo de parada.
+        (make_model_response(ORION_UPDATE, finish_reason="length"), (), "truncated", None),
+        (
+            make_model_response(None, finish_reason="content_filter"),
+            (),
+            "provider_error",
+            "refusal",
+        ),
+        (make_litellm_error("400"), (), "provider_error", "bad_request"),
+        (make_litellm_error("529"), (GEMINI_DOWN,), "provider_error", "all_providers_failed"),
     ],
-    ids=["salida_invalida", "truncada", "negativa", "error_del_proveedor"],
+    ids=["salida_invalida", "truncada", "negativa", "peticion_rechazada", "proveedores_caidos"],
 )
 @pytest.mark.anyio
 async def test_failed_extraction_keeps_the_turn_and_the_previous_memory(
-    settings: Settings, broken: Any
+    settings: Settings, broken: Any, backup: tuple[Any, ...], reason: str, error_type: str | None
 ) -> None:
     chat = Conversation(
         settings,
@@ -396,6 +408,7 @@ async def test_failed_extraction_keeps_the_turn_and_the_previous_memory(
         extraction(**ATLAS_FACTS),
         estimation(SECOND_ESTIMATION),
         broken,
+        backup=backup,
     )
     await chat.play()
 
@@ -409,7 +422,9 @@ async def test_failed_extraction_keeps_the_turn_and_the_previous_memory(
     state = chat.session.state()
     assert (state.turn_count, state.history_turns) == (2, 2)
     assert state.project_metadata == ATLAS
-    assert len(named(events, "session_memory_extraction_failed")) == 1
+    (failure,) = named(events, "session_memory_extraction_failed")
+    assert (failure["reason"], failure.get("error_type")) == (reason, error_type)
+    assert failure["log_level"] == "warning"
     (completed_event,) = named(events, "session_turn_completed")
     assert (completed_event["memory_updated"], completed_event["changed_fields"]) == (False, [])
 

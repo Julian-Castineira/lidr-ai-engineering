@@ -17,9 +17,12 @@ from fastapi import FastAPI
 from structlog.testing import capture_logs
 
 from app.config import Settings, get_settings
+from app.prompts.loader import render_session_prompt
 from app.routers.estimations import get_llm_gateway
 from app.routers.sessions import get_session_store
 from app.routers.sessions import router as sessions_router
+from app.schemas.estimation import DetailLevel, OutputFormat, ProjectType
+from app.schemas.session import ProjectMetadata, TurnRequest
 from app.services.llm_gateway import LLMGateway
 from app.services.project_memory import MemoryUpdate
 from app.services.sessions import InMemorySessionStore, build_session_store
@@ -231,7 +234,11 @@ async def test_window_never_sends_more_than_max_turns(serve: Serve, settings: Se
     responses = [
         item
         for number in range(1, 10)
-        for item in (estimation(f"## Estimación: Atlas\n\nVersión {number}"), extraction())
+        for item in (
+            estimation(f"## Estimación: Atlas\n\nVersión {number}"),
+            # El octavo mensaje fija el equipo: la memoria cambia con la ventana ya llena.
+            extraction(assumed_team_size=5) if number == 8 else extraction(),
+        )
     ]
     api = serve(*responses)
     session_id = await api.create()
@@ -266,6 +273,23 @@ async def test_window_never_sends_more_than_max_turns(serve: Serve, settings: Se
     for dropped in (1, 2):
         assert f"Mensaje número {dropped} del cliente" not in conversation
         assert f"Versión {dropped}" not in conversation
+    # El system prompt no sale del historial: el de la novena consulta es el de ese turno, con
+    # la memoria tal como quedó tras el octavo, y no el de un turno anterior.
+    memory = ProjectMetadata(**state["project_metadata"])
+    assert (memory.project_name, memory.assumed_team_size) == ("Atlas", 5)
+    ninth_system, _ = render_session_prompt(
+        TurnRequest(
+            transcript=numbered_message(9),
+            project_type=ProjectType(PARAMS["project_type"]),
+            detail_level=DetailLevel(PARAMS["detail_level"]),
+            output_format=OutputFormat(PARAMS["output_format"]),
+        ),
+        project_metadata=memory,
+        follow_up=True,
+        settings=settings,
+    )
+    assert last[0]["content"] == ninth_system
+    assert last[0]["content"] != queries[7][0]["content"]
 
 
 # --- Creación ----------------------------------------------------------------------------------

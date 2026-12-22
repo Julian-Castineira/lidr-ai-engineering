@@ -5,6 +5,7 @@ plantillas reales. El contenido de las plantillas se prueba en `test_estimation_
 """
 
 import hashlib
+import re
 from decimal import Decimal
 from typing import Any
 
@@ -167,6 +168,17 @@ def test_session_prompt_accepts_an_explicit_version(settings: Settings) -> None:
 
     assert rendered_events(events)[0]["prompt_version"] == "v3"
     assert "project_metadata" not in system
+
+
+def test_render_event_of_a_v3_estimation(settings: Settings) -> None:
+    # Escenario «Evento de render», sobre las plantillas reales de la v3.
+    with capture_logs() as events:
+        render_estimation_prompt(one_shot(), "v3", settings=settings)
+
+    (event,) = rendered_events(events)
+    assert (event["template"], event["prompt_version"]) == ("estimation", "v3")
+    assert re.fullmatch(r"[0-9a-f]{64}", event["system_sha256"])
+    assert TRANSCRIPT not in repr(event)
 
 
 def test_session_prompt_with_an_unknown_version(settings: Settings) -> None:
