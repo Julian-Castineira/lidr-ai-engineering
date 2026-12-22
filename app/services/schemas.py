@@ -91,6 +91,22 @@ class QueryResult(BaseModel):
     cache_hit: bool = False
 
 
+def result_metrics(result: QueryResult) -> dict[str, object]:
+    """Métricas de una respuesta para los eventos de registro; nunca su contenido."""
+    return {
+        "provider": result.provider,
+        "model": result.model,
+        "fallback_used": result.fallback_used,
+        "cache_hit": result.cache_hit,
+        "attempts": result.attempts,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "latency_ms": round(result.latency_ms, 1),
+        "cost_usd": result.cost_usd,
+        "stop_reason": result.stop_reason,
+    }
+
+
 class QueryError(BaseModel):
     """Fallo de una consulta: configuración, validación, negativa o error del proveedor."""
 

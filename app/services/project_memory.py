@@ -8,14 +8,21 @@ Rails» como tecnología retirada o como opción rechazada) dejan la misma memor
 Los hechos proceden de los mensajes del usuario. De la estimación solo se toma el nombre de su
 título, y solo cuando el proyecto aún no tiene nombre (`with_title_name`): un supuesto del modelo
 que entrara en la memoria volvería a él en el turno siguiente como hecho acordado.
+
+La extracción (`extract_update`) es la única función que consulta al LLM. Es tolerante a fallos:
+la memoria es una ayuda, y una estimación ya obtenida no debe perderse por ella.
 """
 
 import re
 import unicodedata
 from collections.abc import Iterable
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+import structlog
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.config import Settings, get_settings
+from app.prompts.loader import PROJECT_MEMORY_PROMPT_VERSION, PromptLoader, render_memory_prompt
 from app.schemas.session import (
     MAX_AGREED_SCOPE_CHARS,
     MAX_CONSTRAINT_CHARS,
@@ -29,6 +36,12 @@ from app.schemas.session import (
     MIN_TEAM_SIZE,
     ProjectMetadata,
 )
+from app.services.llm_gateway import LLMGateway
+from app.services.schemas import OutputSchema, QueryError, result_metrics
+
+logger = structlog.get_logger(__name__)
+
+ExtractionFailure = Literal["provider_error", "truncated", "invalid_output"]
 
 # Título que exige el formato de salida del prompt de estimación: `## Estimación: <nombre>`.
 # Los espacios no incluyen el salto de línea: el nombre debe estar en la línea del título.
@@ -76,7 +89,7 @@ class MemoryUpdate(BaseModel):
 
     @classmethod
     def empty(cls) -> "MemoryUpdate":
-        """Delta sin cambios: el de un mensaje sin hechos y el de una extracción fallida."""
+        """Delta sin cambios: el de un mensaje que no fija ni retira ningún hecho."""
         return cls(
             project_name=None,
             assumed_team_size=None,
@@ -87,6 +100,67 @@ class MemoryUpdate(BaseModel):
             constraints_removed=[],
             options_rejected=[],
         )
+
+
+# Esquema de salida que se pide al proveedor, en modo estricto: el JSON Schema del delta.
+MEMORY_UPDATE_SCHEMA = OutputSchema(name="memory_update", schema=MemoryUpdate.model_json_schema())
+
+
+async def extract_update(
+    current: ProjectMetadata,
+    message: str,
+    *,
+    gateway: LLMGateway,
+    settings: Settings | None = None,
+    loader: PromptLoader | None = None,
+) -> MemoryUpdate | None:
+    """Pregunta al LLM qué cambios introduce `message` en la memoria `current`.
+
+    El modelo recibe solo la memoria vigente y el mensaje del usuario, nunca la estimación. La
+    consulta pasa por la pasarela: reintentos, respaldo y caché, con el esquema en la clave.
+
+    Devuelve `None`, sin lanzar, si la extracción falla: error del proveedor o negativa
+    (`provider_error`), salida cortada por el límite de tokens (`truncated`) o salida que no
+    cumple el esquema (`invalid_output`). Los eventos llevan métricas y la causa, nunca la
+    memoria, el mensaje ni la salida del modelo.
+    """
+    settings = settings or get_settings()
+    system, user = render_memory_prompt(current, message, loader=loader)
+    result = await gateway.acomplete(
+        [{"role": "user", "content": user}],
+        system=system,
+        max_tokens=settings.session_memory_max_tokens,
+        effort=settings.session_memory_effort,
+        output_schema=MEMORY_UPDATE_SCHEMA,
+    )
+    if isinstance(result, QueryError):
+        _log_failure("provider_error", error_type=result.error_type, status_code=result.status_code)
+        return None
+
+    metrics = result_metrics(result)
+    if result.stop_reason == "length":
+        # Con el límite de tokens alcanzado el JSON está cortado o incompleto: no se usa.
+        _log_failure("truncated", **metrics)
+        return None
+    try:
+        update = MemoryUpdate.model_validate_json(result.content)
+    except ValidationError as exc:
+        # Solo los tipos de error: el mensaje de Pydantic incluye los valores recibidos.
+        error_types = sorted({error["type"] for error in exc.errors(include_input=False)})
+        _log_failure("invalid_output", validation_errors=error_types, **metrics)
+        return None
+
+    logger.info("session_memory_extracted", **metrics, prompt_version=PROJECT_MEMORY_PROMPT_VERSION)
+    return update
+
+
+def _log_failure(reason: ExtractionFailure, **fields: object) -> None:
+    logger.warning(
+        "session_memory_extraction_failed",
+        reason=reason,
+        prompt_version=PROJECT_MEMORY_PROMPT_VERSION,
+        **fields,
+    )
 
 
 def sanitize_text(value: str, max_chars: int) -> str | None:

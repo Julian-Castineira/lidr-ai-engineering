@@ -16,7 +16,7 @@ from app.config import Settings, get_settings
 from app.prompts.loader import PromptLoader, render_estimation_prompt
 from app.schemas.estimation import EstimationRequest
 from app.services.llm_gateway import GatewayStream, LLMGateway
-from app.services.schemas import QueryError, QueryResult
+from app.services.schemas import QueryError, QueryResult, result_metrics
 
 logger = structlog.get_logger(__name__)
 
@@ -130,25 +130,9 @@ def _complete(
     finish_reason = to_finish_reason(result.stop_reason)
     logger.info(
         "estimation_completed",
-        **_metrics(result),
+        **result_metrics(result),
         finish_reason=finish_reason,
         prompt_version=version,
         streaming=streaming,
     )
     return EstimationOutcome(result=result, finish_reason=finish_reason, prompt_version=version)
-
-
-def _metrics(result: QueryResult) -> dict[str, object]:
-    """Campos de métricas comunes a los eventos de estimación (nunca el contenido)."""
-    return {
-        "provider": result.provider,
-        "model": result.model,
-        "fallback_used": result.fallback_used,
-        "cache_hit": result.cache_hit,
-        "attempts": result.attempts,
-        "input_tokens": result.input_tokens,
-        "output_tokens": result.output_tokens,
-        "latency_ms": round(result.latency_ms, 1),
-        "cost_usd": result.cost_usd,
-        "stop_reason": result.stop_reason,
-    }

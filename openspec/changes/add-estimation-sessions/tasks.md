@@ -82,7 +82,7 @@
 
 ## 6. Extracción de la memoria
 
-- [ ] 6.1 Escribir `tests/unit/test_memory_extraction.py` con `FakeLiteLLM` inyectado en `LLMGateway` y verificar que falla:
+- [x] 6.1 Escribir `tests/unit/test_memory_extraction.py` con `FakeLiteLLM` inyectado en `LLMGateway` y verificar que falla:
   - un JSON válido devuelve el `MemoryUpdate`, y la llamada lleva el system de `project_memory/v1`, un único mensaje con la memoria y el texto del usuario, el esquema `memory_update` en modo estricto, `max_tokens` 2.048 y `reasoning_effort` `low`;
   - los valores configurados de `SESSION_MEMORY_MAX_TOKENS` y `SESSION_MEMORY_EFFORT` llegan a la llamada;
   - un texto que no es JSON, un campo de tipo incorrecto y un campo desconocido no devuelven delta y registran `session_memory_extraction_failed` en WARNING con `reason` `invalid_output`;
@@ -91,7 +91,7 @@
   - una extracción correcta registra `session_memory_extracted` con proveedor, modelo, tokens, latencia, coste y acierto de caché;
   - la misma memoria y el mismo mensaje por segunda vez no llaman al LLM y dan el mismo delta;
   - ningún evento contiene «Atlas» ni el texto del mensaje (`capture_logs`).
-- [ ] 6.2 Implementar la extracción en `app/services/project_memory.py` (decisión 10 y contrato de las dos consultas del diseño). Verificar que pasan los tests de 6.1, `ruff` y `mypy`.
+- [x] 6.2 Implementar la extracción en `app/services/project_memory.py` (decisión 10 y contrato de las dos consultas del diseño). Verificar que pasan los tests de 6.1, `ruff` y `mypy`.
 
 ## 7. Servicio de turno
 

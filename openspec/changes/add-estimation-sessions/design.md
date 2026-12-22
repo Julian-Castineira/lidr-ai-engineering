@@ -351,7 +351,7 @@ Peor caso de una consulta de estimación con estos valores: 100.000 caracteres d
 - Sigue en el tramo base mientras el texto no baje de 1,75 caracteres por token.
 - Un test fija que esa suma no supera 180.000 caracteres, para que subir un valor por defecto obligue a revisar la cuenta.
 
-El caso típico del séptimo turno está en la propuesta: 16.000–18.000 tokens. La consulta de extracción no pasa de unos 70.000 caracteres.
+El caso típico del séptimo turno está en la propuesta: 16.000–18.000 tokens. La consulta de extracción no pasa de unos 73.000 caracteres: 7.400 del system prompt de `project_memory/v1`, 5.500 de la memoria en sus límites y 60.000 del mensaje.
 
 El límite depende de la configuración: quien suba `SESSION_MAX_HISTORY_CHARS` o `ESTIMATION_MAX_TRANSCRIPTION_CHARS` puede llevar consultas al tramo alto. El coste seguiría calculándose bien y la respuesta lo mostraría en `cost_usd`.
 
