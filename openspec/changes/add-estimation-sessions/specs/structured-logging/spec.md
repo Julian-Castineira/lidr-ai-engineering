@@ -23,6 +23,15 @@ El identificador completo de una sesión MUST NOT aparecer en los registros, por
 - **WHEN** se atiende después una petición a `POST /api/v1/estimate`
 - **THEN** ninguno de sus eventos lleva el campo `session`
 
+#### Scenario: Turno rechazado antes de resolver la sesión
+- **WHEN** se rechaza con 400 un turno cuyo cuerpo no se puede leer como formulario
+- **THEN** los registros de esa petición llevan `session` con 8 caracteres y ninguno contiene el identificador completo
+
+#### Scenario: Ruta dentro de un valor anidado
+- **WHEN** un evento lleva la ruta de una sesión dentro de una lista, de un diccionario o del texto de un objeto
+- **THEN** la salida muestra solo los 8 primeros caracteres del identificador, en formato JSON y en consola
+- **AND** la línea JSON sigue siendo un JSON válido aunque el valor contenga comillas o barras invertidas
+
 ## MODIFIED Requirements
 
 ### Requirement: Datos sensibles fuera de los registros
@@ -45,3 +54,8 @@ Los eventos MUST NOT contener el texto de transcripciones, mensajes, prompts ni 
 #### Scenario: Campos de sesión redactados
 - **WHEN** un evento se emite con un campo `transcript`, `history`, `project_metadata` o `session_id`
 - **THEN** la salida muestra `[REDACTED]` en ese campo y no su valor
+
+#### Scenario: Formulario ilegible sin contenido
+- **GIVEN** un turno con la cabecera `multipart/form-data` y un cuerpo mal formado que contiene «Ana Pérez»
+- **WHEN** el servidor lo rechaza con 400, con el registro en DEBUG y formato JSON
+- **THEN** ninguna línea de la salida contiene «Ana Pérez» ni un aviso del analizador de formularios

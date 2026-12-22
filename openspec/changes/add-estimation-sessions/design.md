@@ -26,8 +26,8 @@ Motivación y alcance: ver `proposal.md`. Requisitos: ver `specs/`.
 | Ventana de contexto (páginas oficiales de modelos) | `claude-haiku-5-5`: 1M de tokens de entrada y 128K de salida. `gemini-3.5-flash-lite`: 1.048.576 y 65.536. |
 | Precio del modelo principal (página oficial de precios) | `claude-haiku-5-5` tiene dos tramos: 0,10 y 0,50 USD por millón de tokens de entrada y de salida si el prompt no pasa de 100.000 tokens, y 0,50 y 2,50 para toda la petición si los supera. La tabla de `pricing.py` ya coincide y ya aplica el tramo. |
 | Caracteres por token en este servicio | El prompt `v3` con la transcripción del test `live` mide 7.785 caracteres y la Sesión 4 midió 3.599 tokens de entrada: 2,2 caracteres por token. |
-| FastAPI 0.165 y Starlette 1.10 (sonda local) | Una dependencia que lanza 404 gana a la validación del formulario. Un campo de formulario vacío cuenta como ausente. `Form(...)` no recorta espacios ni rechaza campos desconocidos. Un formulario mal formado o con un campo de más de 1 MiB responde 400 antes de resolver las dependencias, y por tanto antes del 404. |
-| Registro del analizador de formularios (`python-multipart` 0.0.34, lectura del código) | Sus avisos llevan tamaños y posiciones, nunca el contenido de los campos. Sus mensajes DEBUG no se emiten: el logger raíz queda en INFO. |
+| FastAPI 0.165 y Starlette 1.10 (sonda local) | Una dependencia que lanza 404 gana a la validación del formulario. Un campo de formulario vacío cuenta como ausente. `Form(...)` no recorta espacios ni rechaza campos desconocidos. Un formulario mal formado o con un campo de más de 1 MiB responde 400 antes de resolver las dependencias, y por tanto antes del 404. Un cuerpo con otro tipo de contenido (JSON, texto o ninguno) no da error al leerlo: el framework lo trata como un formulario vacío. Las dependencias declaradas en la ruta se resuelven antes que las de los parámetros del endpoint y que la validación del identificador. |
+| Registro del analizador de formularios (`python-multipart` 0.0.34, lectura del código) | Sus avisos (logger `python_multipart.multipart`) citan la posición y el valor de bytes sueltos del cuerpo: el carácter que no esperaba en un delimitador o en una cabecera. Es contenido de la petición, así que ese logger se limita a ERROR (decisión 17). Sus mensajes DEBUG no se emiten: el logger raíz queda en INFO. |
 
 ## Goals / Non-Goals
 
@@ -322,17 +322,25 @@ Reglas de `<conversacion>`:
 
 **Decisión.**
 
-- La dependencia que resuelve la sesión vincula `session` (8 caracteres) con `structlog.contextvars`. Todos los eventos de la petición lo llevan, también los de la pasarela. `RequestIdMiddleware` ya limpia el contexto al terminar cada petición.
+- `RequestIdMiddleware` vincula `session` (8 caracteres) con `structlog.contextvars` cuando la ruta nombra una sesión (`/sessions/<uuid>`), a partir de la forma canónica del identificador, y limpia el contexto al terminar la petición, como ya hacía con `request_id`. Todos los eventos de la petición lo llevan: los de la pasarela, la línea de acceso y el rechazo de un formulario ilegible. Al crear una sesión, cuyo identificador no viene en la ruta, lo vincula el endpoint con `bind_session`.
 - Eventos nuevos: `session_created`, `session_turn_completed`, `session_memory_extracted` y `session_memory_extraction_failed`. A los campos que pide la spec, `session_turn_completed` añade `history_chars`, el tamaño del historial, para vigilar el presupuesto.
 - `SENSITIVE_KEYS` añade `transcript`, `history`, `project_metadata` y `session_id`.
-- Un procesador nuevo en la cadena compartida recorta a 8 caracteres el segmento que sigue a `/sessions/` en cualquier valor de texto.
+- El renderer va envuelto en una función que recorta a 8 caracteres el segmento que sigue a `/sessions/` en la línea ya escrita, esté en el campo que esté y sea cual sea el tipo del valor que lo contiene.
+- El logger del analizador de formularios (`python_multipart`) se limita a ERROR: sus avisos citan bytes del cuerpo recibido.
 
-**Por qué.** El identificador es la única credencial de la sesión, y uvicorn registra la ruta completa en su línea de acceso. Sin el procesador, cada turno lo dejaría escrito en los registros. Los 8 caracteres que se muestran bastan para seguir una sesión y dejan sin revelar 90 de los 122 bits aleatorios de un UUID versión 4.
+**Por qué.**
+
+- El identificador es la única credencial de la sesión, y uvicorn registra la ruta completa en su línea de acceso. Sin el recorte, cada turno lo dejaría escrito en los registros. Los 8 caracteres que se muestran bastan para seguir una sesión y dejan sin revelar 90 de los 122 bits aleatorios de un UUID versión 4.
+- En el middleware y no en la dependencia que resuelve la sesión: el framework lee el formulario antes de resolver las dependencias, y el 400 de un formulario ilegible se registraría sin `session`.
+- Sobre la línea renderizada y no campo a campo: la ruta puede llegar dentro de una lista, de un diccionario, de una traza o del `repr` de un objeto, y un procesador que solo mirase los valores de texto de primer nivel la dejaría pasar. Para que el recorte no rompa el JSON de la línea, un segmento termina también en la barra invertida y en los caracteres de control: nunca se lleva el escape de una comilla.
+
+**Cambia respecto a la primera implementación.** La sesión se vinculaba en la dependencia y el recorte era un procesador de la cadena compartida que solo miraba los valores de texto de primer nivel. La revisión de trazabilidad de la tarea 9.4 encontró los dos huecos frente a la spec, que pide `session` en los eventos de toda petición sobre una sesión y el recorte en cualquier registro: el 400 sin `session` y la ruta anidada sin recortar.
 
 **Alternativas descartadas.**
 
 - Desactivar la línea de acceso: se pierde un registro útil y depende de cómo se arranque el servidor.
 - Llevar el identificador en una cabecera: el enunciado fija la ruta.
+- Recorrer los valores anidados de cada evento: no alcanza al `repr` de un objeto ni al texto de una traza ya formateada.
 
 ### 18. Valores por defecto
 

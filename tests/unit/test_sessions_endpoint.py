@@ -1046,19 +1046,14 @@ async def test_failed_turn_logs_the_failure_and_no_completed_turn(serve: Serve) 
     assert "Ana Pérez" not in repr(events)
 
 
-async def test_requests_bind_the_abbreviated_session_to_the_log_context(serve: Serve) -> None:
+async def test_creating_a_session_binds_it_to_the_log_context(serve: Serve) -> None:
+    # El identificador de una sesión nueva no viene en la ruta: lo vincula el endpoint. En el
+    # resto de peticiones lo hace RequestIdMiddleware (tests/unit/test_request_id.py).
     api = serve()
     structlog.contextvars.clear_contextvars()
 
     # La aplicación se ejecuta en la tarea del test, así que su contexto de registro es visible.
     created = await api.create()
-    after_creating = structlog.contextvars.get_contextvars().get("session")
-    structlog.contextvars.clear_contextvars()
-    await api.state(created)
-    after_reading = structlog.contextvars.get_contextvars().get("session")
-    structlog.contextvars.clear_contextvars()
-    await api.state(UNKNOWN_SESSION)
-    after_missing = structlog.contextvars.get_contextvars().get("session")
 
-    assert after_creating == after_reading == created[:8]
-    assert after_missing == UNKNOWN_SESSION[:8] == "3f2a9c1e"
+    assert structlog.contextvars.get_contextvars().get("session") == created[:8]
+    structlog.contextvars.clear_contextvars()

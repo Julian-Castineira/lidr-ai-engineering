@@ -328,11 +328,11 @@ Usa `127.0.0.1` y no `localhost` en `CACHE_URL`: en Windows `localhost` prueba p
 
 Los registros son eventos estructurados ([structlog](https://www.structlog.org/)) con un nombre (`event`), un nivel, una marca de tiempo ISO 8601 en UTC y sus campos.
 - **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
-- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones.
+- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones. Los del analizador de formularios (`python_multipart`) solo pasan desde ERROR: sus avisos citan bytes del cuerpo recibido.
 
 **Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. La interfaz de Streamlit envía uno nuevo con cada estimación y lo muestra en la barra lateral.
 
-**Identificador de sesión:** en los endpoints de sesión, todos los eventos de la petición llevan además el campo `session`, con los 8 primeros caracteres del identificador. El identificador completo es la credencial de la sesión y no se registra nunca: cualquier ruta `/sessions/<id>` que aparezca en un registro, como la línea de acceso de uvicorn, se recorta a esos 8 caracteres.
+**Identificador de sesión:** en los endpoints de sesión, todos los eventos de la petición llevan además el campo `session`, con los 8 primeros caracteres del identificador. Lo añade el mismo middleware que el `request_id`, a partir de la ruta, así que también lo lleva una petición rechazada antes de llegar al endpoint. El identificador completo es la credencial de la sesión y no se registra nunca: cualquier ruta `/sessions/<id>` que aparezca en un registro, como la línea de acceso de uvicorn, se recorta a esos 8 caracteres, esté en el campo que esté.
 
 | Evento | Cuándo | Campos principales |
 |---|---|---|

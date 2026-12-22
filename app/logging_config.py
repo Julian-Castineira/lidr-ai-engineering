@@ -18,7 +18,7 @@ from typing import IO, Any, Literal
 import structlog
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
-from structlog.typing import Processor
+from structlog.typing import EventDict, Processor, ProcessorReturnValue, WrappedLogger
 
 from app.config import Settings
 
@@ -33,6 +33,9 @@ SDK_LOGGERS = (
     "LiteLLM Proxy",
 )
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+# El analizador de formularios cita en sus avisos bytes del cuerpo recibido (`got 65 at index
+# 2`). No aportan nada que no diga ya el 400 de la respuesta, así que solo pasan sus errores.
+FORM_PARSER_LOGGER = "python_multipart"
 SENSITIVE_KEYS = frozenset(
     {
         "api_key",
@@ -53,7 +56,9 @@ REDACTED = "[REDACTED]"
 # que basta para seguirla y deja sin revelar 90 de los 122 bits aleatorios de un UUID versión 4.
 SESSION_ID_LOG_CHARS = 8
 # Carácter de un segmento de ruta: cualquiera menos los que lo terminan en una URL o en un texto.
-_SEGMENT_CHAR = r"""[^/?#\s"']"""
+# También lo terminan la barra invertida y los caracteres de control, porque el recorte se hace
+# sobre la línea ya renderizada y no puede llevarse el escape de una comilla ni un salto de línea.
+_SEGMENT_CHAR = r"""[^/?#\s"'\\\x00-\x1f\x7f]"""
 # El segmento que sigue a `/sessions/`: sus primeros caracteres (grupo 1) y el resto.
 _SESSION_PATH = re.compile(
     rf"(?<=/sessions/)({_SEGMENT_CHAR}{{{SESSION_ID_LOG_CHARS}}}){_SEGMENT_CHAR}+"
@@ -71,18 +76,27 @@ def redact_sensitive(
     return event_dict
 
 
-def abbreviate_session_paths(
-    _logger: Any, _method_name: str, event_dict: MutableMapping[str, Any]
-) -> MutableMapping[str, Any]:
-    """Recorta el identificador de sesión de las rutas `/sessions/<id>` en los valores de texto.
+def abbreviate_session_paths(text: str) -> str:
+    """Recorta el identificador de sesión de las rutas `/sessions/<id>` de un texto."""
+    return _SESSION_PATH.sub(r"\1", text) if "/sessions/" in text else text
 
-    Uvicorn registra la ruta completa en su línea de acceso, y una traza de error puede citarla:
-    sin este recorte, cada petición dejaría escrita la credencial de la sesión.
+
+def _abbreviating_session_paths(renderer: Processor) -> Processor:
+    """Envuelve el renderer para recortar las rutas de sesión de cada línea ya escrita.
+
+    Uvicorn registra la ruta completa en su línea de acceso, y una traza, un valor anidado o el
+    repr de un objeto pueden citarla: sin el recorte, la credencial de la sesión quedaría en los
+    registros. Se aplica al texto final y no campo a campo para que no dependa de dónde ni con
+    qué tipo aparece la ruta en el evento.
     """
-    for key, value in event_dict.items():
-        if isinstance(value, str) and "/sessions/" in value:
-            event_dict[key] = _SESSION_PATH.sub(r"\1", value)
-    return event_dict
+
+    def render(
+        logger: WrappedLogger, method_name: str, event_dict: EventDict
+    ) -> ProcessorReturnValue:
+        rendered = renderer(logger, method_name, event_dict)
+        return abbreviate_session_paths(rendered) if isinstance(rendered, str) else rendered
+
+    return render
 
 
 def resolve_format(settings: Settings) -> Literal["console", "json"]:
@@ -100,15 +114,13 @@ def _shared_processors() -> list[Processor]:
         redact_sensitive,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
-        # El último: también recorre el texto de las trazas que acaban de renderizarse.
-        abbreviate_session_paths,
     ]
 
 
 def configure_logging(settings: Settings, *, stream: IO[str] | None = None) -> None:
     """Configura structlog y el handler de la raíz. Es idempotente."""
     shared = _shared_processors()
-    renderer: Processor = (
+    renderer = _abbreviating_session_paths(
         structlog.processors.JSONRenderer(ensure_ascii=False)
         if resolve_format(settings) == "json"
         else structlog.dev.ConsoleRenderer(colors=False)
@@ -140,6 +152,7 @@ def configure_logging(settings: Settings, *, stream: IO[str] | None = None) -> N
     logging.getLogger("app").setLevel(level)
     for name in SDK_LOGGERS:
         logging.getLogger(name).setLevel(max(logging.WARNING, level))
+    logging.getLogger(FORM_PARSER_LOGGER).setLevel(logging.ERROR)
     # Uvicorn instala sus propios handlers: que pase por el de la raíz para tener un formato.
     for name in UVICORN_LOGGERS:
         uvicorn_logger = logging.getLogger(name)
@@ -173,11 +186,31 @@ def new_request_id() -> str:
 def bind_session(session_id: str) -> None:
     """Añade el identificador abreviado de la sesión a los registros de la petición en curso.
 
-    Debe llamarse desde la tarea de la petición (un endpoint o una dependencia `async`): una
-    dependencia síncrona se ejecuta en un hilo con una copia del contexto y el campo no
-    llegaría al resto de la petición. `RequestIdMiddleware` lo retira al terminar.
+    `RequestIdMiddleware` lo hace con la sesión de la ruta y lo retira al terminar. Solo hay que
+    llamarla al crear una sesión, cuyo identificador no viene en la ruta, y desde la tarea de la
+    petición (un endpoint `async`): una función síncrona se ejecuta en un hilo con una copia del
+    contexto y el campo no llegaría al resto de la petición.
     """
     structlog.contextvars.bind_contextvars(session=session_id[:SESSION_ID_LOG_CHARS])
+
+
+# El segmento que sigue a `/sessions/` en la ruta de una petición.
+_SESSION_SEGMENT = re.compile(r"/sessions/([^/]+)")
+
+
+def session_of_path(path: str) -> str | None:
+    """Identificador de sesión, en su forma canónica, de una ruta `…/sessions/<uuid>…`.
+
+    `None` si la ruta no nombra una sesión o si el segmento no es un UUID: esa petición no
+    pertenece a ninguna sesión y el endpoint la rechaza.
+    """
+    match = _SESSION_SEGMENT.search(path)
+    if match is None:
+        return None
+    try:
+        return str(uuid.UUID(match.group(1)))
+    except ValueError:
+        return None
 
 
 class RequestIdMiddleware:
@@ -186,6 +219,10 @@ class RequestIdMiddleware:
     Usa el de la cabecera si tiene un formato válido y si no genera uno. Se vincula con
     `contextvars`, que llegan también a los hilos de `anyio.to_thread` y del threadpool de
     Starlette. Middleware ASGI puro: no bufferiza ni envuelve la respuesta en otra tarea.
+
+    Si la ruta nombra una sesión, vincula también su identificador abreviado (`session`). Se
+    hace aquí y no en el endpoint porque el framework lee el formulario de un turno antes de
+    resolver sus dependencias: el 400 de un formulario ilegible se registraría sin la sesión.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -207,6 +244,9 @@ class RequestIdMiddleware:
 
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
+        session_id = session_of_path(scope.get("path", ""))
+        if session_id is not None:
+            bind_session(session_id)
         try:
             await self._app(scope, receive, send_with_header)
         finally:

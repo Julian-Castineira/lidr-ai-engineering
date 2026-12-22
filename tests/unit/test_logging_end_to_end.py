@@ -93,7 +93,8 @@ def test_session_logs_carry_an_abbreviated_session_and_no_content(
         make_model_response(MEMORY_UPDATE),
         make_model_response(ESTIMATION),
     ]
-    form = {"transcript": TRANSCRIPTION, **ESTIMATION_PARAMS}
+    # El mensaje nombra el proyecto y la extracción devuelve ese nombre.
+    form = {"transcript": f"{TRANSCRIPTION} El proyecto se llama Atlas.", **ESTIMATION_PARAMS}
 
     with TestClient(app) as client:
         session_id = client.post("/api/v1/sessions", headers={"X-Request-ID": "e2e-create"}).json()[
@@ -138,11 +139,14 @@ def test_session_logs_carry_an_abbreviated_session_and_no_content(
         "session_memory_extracted",
     } <= set(names)
     assert {event["session"] for event in turn_events} == {session_id[:8]}
-    assert len(session_id[:8]) == 8
-    # Una petición posterior sin sesión no hereda el campo.
+    # Una petición posterior sin sesión no lleva el campo. Que no lo herede de la anterior cuando
+    # comparten contexto lo prueba test_log_context_does_not_leak_into_the_next_request.
     plain_events = of_request("e2e-plain")
     assert "estimation_completed" in [event["event"] for event in plain_events]
     assert all("session" not in event for event in plain_events)
+    # La sesión que no existe no genera ningún evento de la aplicación: su único registro es la
+    # línea de acceso del servidor (test_uvicorn_access_line_shows_an_abbreviated_session).
+    assert of_request("e2e-missing") == []
     # Ni el contenido ni los identificadores completos (el de la sesión y el que no existe).
     for secret in (
         "Ana Pérez",
@@ -154,3 +158,27 @@ def test_session_logs_carry_an_abbreviated_session_and_no_content(
         UNKNOWN_SESSION,
     ):
         assert secret not in output
+
+
+def test_unreadable_form_is_rejected_without_logging_any_byte_of_it(
+    json_debug_app: FakeLiteLLM, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Una cabecera de parte inválida: el analizador de formularios avisa citando el byte que ha
+    # encontrado. Ese aviso no debe llegar a los registros.
+    body = "--limite\r\nAna Pérez: esto no es una cabecera\r\n\r\n".encode()
+
+    with TestClient(app) as client:
+        session_id = client.post("/api/v1/sessions").json()["session_id"]
+        response = client.post(
+            f"/api/v1/sessions/{session_id}/estimate",
+            content=body,
+            headers={"Content-Type": "multipart/form-data; boundary=limite"},
+        )
+
+    assert response.status_code == 400
+    output = capsys.readouterr().err
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    assert [event for event in events if str(event["logger"]).startswith("python_multipart")] == []
+    assert "Ana Pérez" not in output
+    assert session_id not in output
+    assert json_debug_app.calls == []

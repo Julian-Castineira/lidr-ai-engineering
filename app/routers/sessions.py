@@ -98,12 +98,10 @@ async def current_session(
 ) -> Session:
     """Sesión de la ruta. Una que no existe y una caducada responden el mismo 404.
 
-    Es asíncrona a propósito: se ejecuta en la tarea de la petición, así que el campo `session`
-    que vincula llega a todos sus eventos de registro. Consultar la sesión cuenta como actividad.
+    Consultar la sesión cuenta como actividad. El campo `session` de los registros ya lo ha
+    vinculado `RequestIdMiddleware` a partir de la ruta.
     """
-    canonical = str(session_id)
-    bind_session(canonical)
-    session = store.get(canonical)
+    session = store.get(str(session_id))
     if session is None:
         raise session_error("session_not_found")
     return session

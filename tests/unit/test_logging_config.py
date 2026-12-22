@@ -227,3 +227,66 @@ def test_session_path_in_a_traceback_is_abbreviated() -> None:
     output = stream.getvalue()
     assert "/api/v1/sessions/3f2a9c1e/estimate" in output
     assert SESSION_ID not in output
+
+
+def test_session_path_in_nested_values_is_abbreviated() -> None:
+    stream = configured(APP_ENV="production")
+
+    structlog.get_logger("app.test").info(
+        "evento",
+        request={"path": f"/api/v1/sessions/{SESSION_ID}/estimate", "method": "POST"},
+        paths=[f"/sessions/{SESSION_ID}", ("GET", f"/sessions/{OTHER_SESSION_ID}/estimate")],
+    )
+
+    (event,) = json_lines(stream)
+    assert event["request"] == {"path": "/api/v1/sessions/3f2a9c1e/estimate", "method": "POST"}
+    assert event["paths"] == ["/sessions/3f2a9c1e", ["GET", "/sessions/0a1b2c3d/estimate"]]
+    assert SESSION_ID not in stream.getvalue()
+    assert OTHER_SESSION_ID not in stream.getvalue()
+
+
+@pytest.mark.parametrize("log_format", ["json", "console"])
+def test_session_path_in_an_object_value_is_abbreviated(log_format: str) -> None:
+    stream = configured(APP_ENV="production", LOG_FORMAT=log_format)
+    error = RuntimeError(f"fallo al llamar a http://127.0.0.1:8000/api/v1/sessions/{SESSION_ID}")
+
+    # Un objeto como valor se registra con su repr: tampoco puede llevar el identificador.
+    structlog.get_logger("app.test").warning("llamada_fallida", error=error)
+
+    output = stream.getvalue()
+    assert "/api/v1/sessions/3f2a9c1e" in output
+    assert SESSION_ID not in output
+    assert "5b7d" not in output
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f'ruta "/sessions/{SESSION_ID}" citada', 'ruta "/sessions/3f2a9c1e" citada'),
+        (f"ruta '/sessions/{SESSION_ID}' citada", "ruta '/sessions/3f2a9c1e' citada"),
+        (f"/sessions/{SESSION_ID}\\resto", "/sessions/3f2a9c1e\\resto"),
+        (f"/sessions/{SESSION_ID}\nsegunda línea", "/sessions/3f2a9c1e\nsegunda línea"),
+        (f"/sessions/{SESSION_ID}\ttabulado", "/sessions/3f2a9c1e\ttabulado"),
+    ],
+    ids=["comillas_dobles", "comillas_simples", "barra_invertida", "salto_de_linea", "tabulador"],
+)
+def test_abbreviating_a_session_path_keeps_the_json_line_valid(text: str, expected: str) -> None:
+    stream = configured(APP_ENV="production")
+
+    structlog.get_logger("app.test").info("evento", detalle=text)
+
+    # El recorte se hace sobre la línea ya escrita: no puede comerse el escape de un carácter.
+    (event,) = json_lines(stream)
+    assert event["detalle"] == expected
+
+
+def test_form_parser_warnings_are_not_logged() -> None:
+    stream = configured(APP_ENV="production", LOG_LEVEL="DEBUG")
+    parser_logger = logging.getLogger("python_multipart.multipart")
+
+    # Los avisos del analizador citan bytes del cuerpo recibido; el 400 ya informa del fallo.
+    parser_logger.warning("Expected boundary character %r, got %r at index %d", 45, 65, 2)
+    parser_logger.info("Opening a file on disk")
+    parser_logger.error("No boundary given")
+
+    assert [line["event"] for line in json_lines(stream)] == ["No boundary given"]

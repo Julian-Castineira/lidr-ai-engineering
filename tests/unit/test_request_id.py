@@ -128,3 +128,67 @@ async def test_request_id_with_newline_is_replaced_at_asgi_level() -> None:
     assert request_id != "abc\ninyectado"
     assert "\n" not in request_id
     assert seen == [request_id]
+
+
+SESSION_ID = "3f2a9c1e-5b7d-4e8a-9c1f-2d3e4f5a6b7c"
+
+
+async def call_middleware(path: str, seen: list[dict[str, object]]) -> None:
+    """Pasa una petición por el middleware y anota el contexto de registro que ve la aplicación."""
+
+    async def inner_app(scope: object, receive: object, send: object) -> None:
+        seen.append(dict(structlog.contextvars.get_contextvars()))
+        await send({"type": "http.response.start", "status": 200, "headers": []})  # type: ignore[operator]
+        await send({"type": "http.response.body", "body": b""})  # type: ignore[operator]
+
+    async def receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b""}
+
+    async def send(message: dict[str, object]) -> None:
+        return None
+
+    scope = {"type": "http", "path": path, "headers": []}
+    await RequestIdMiddleware(inner_app)(scope, receive, send)  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (f"/api/v1/sessions/{SESSION_ID}", "3f2a9c1e"),
+        (f"/api/v1/sessions/{SESSION_ID}/estimate", "3f2a9c1e"),
+        # Otras grafías del mismo UUID que el endpoint acepta: siempre la forma canónica.
+        (f"/api/v1/sessions/{SESSION_ID.upper()}/estimate", "3f2a9c1e"),
+        (f"/api/v1/sessions/{SESSION_ID.replace('-', '')}", "3f2a9c1e"),
+        ("/api/v1/sessions/no-es-un-uuid", None),
+        ("/api/v1/sessions", None),
+        ("/api/v1/estimate", None),
+    ],
+    ids=["estado", "turno", "mayusculas", "sin_guiones", "mal_formado", "coleccion", "sin_sesion"],
+)
+async def test_session_of_the_path_is_bound_before_the_application_runs(
+    path: str, expected: str | None
+) -> None:
+    # El framework lee el formulario de un turno antes de resolver las dependencias: si la sesión
+    # la vinculara el endpoint, el 400 de un formulario ilegible se registraría sin ella.
+    seen: list[dict[str, object]] = []
+
+    await call_middleware(path, seen)
+
+    assert seen[0].get("session") == expected
+    assert "request_id" in seen[0]
+
+
+@pytest.mark.anyio
+async def test_log_context_does_not_leak_into_the_next_request() -> None:
+    # Las dos peticiones pasan por la misma tarea, como en un servidor que reutiliza el contexto:
+    # sin la limpieza del middleware, la segunda heredaría el campo `session` de la primera.
+    seen: list[dict[str, object]] = []
+
+    await call_middleware(f"/api/v1/sessions/{SESSION_ID}/estimate", seen)
+    await call_middleware("/api/v1/estimate", seen)
+
+    assert seen[0]["session"] == "3f2a9c1e"
+    assert "session" not in seen[1]
+    assert seen[1]["request_id"] != seen[0]["request_id"]
+    assert structlog.contextvars.get_contextvars() == {}
