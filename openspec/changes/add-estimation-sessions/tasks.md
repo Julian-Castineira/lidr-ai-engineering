@@ -74,11 +74,11 @@
 
 ## 5. Estado de la sesión
 
-- [ ] 5.1 Escribir `tests/unit/test_sessions.py` con un reloj falso y verificar que falla:
+- [x] 5.1 Escribir `tests/unit/test_sessions.py` con un reloj falso y verificar que falla:
   - `ConversationHistory`: los mensajes salen en orden y con los roles alternados; con máximo 6, tras 8 turnos conserva los turnos 3 a 8; los dos escenarios de «Presupuesto de tamaño del historial»; el último turno se conserva aunque supere el presupuesto; modificar la lista devuelta no altera el historial;
   - `Session`: `try_begin_turn` devuelve falso si ya hay un turno en curso y vuelve a dar verdadero tras `end_turn`; `commit_turn` guarda el turno y la memoria e incrementa `turn_count`;
   - `InMemorySessionStore`: identificadores UUID versión 4 y distintos; un identificador desconocido no devuelve sesión; los tres escenarios de «Caducidad y máximo de sesiones» (caducidad, renovación por actividad y descarte de la sesión de actividad más antigua); `save` cuenta como actividad y vuelve a guardar una sesión descartada durante su turno; el número de sesiones activas no cuenta las caducadas.
-- [ ] 5.2 Implementar `app/services/sessions.py` (decisiones 3, 4 y 6), con un docstring que explica por qué se acepta que las sesiones vivan en la memoria del proceso. Verificar que pasan los tests de 5.1, `ruff` y `mypy`.
+- [x] 5.2 Implementar `app/services/sessions.py` (decisiones 3, 4 y 6), con un docstring que explica por qué se acepta que las sesiones vivan en la memoria del proceso. Verificar que pasan los tests de 5.1, `ruff` y `mypy`.
 
 ## 6. Extracción de la memoria
 
