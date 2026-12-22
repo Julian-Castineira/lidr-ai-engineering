@@ -41,7 +41,7 @@
 
 ## 4. Plantillas `estimation/v4` y `project_memory/v1`
 
-- [ ] 4.1 Escribir `tests/unit/prompts/test_estimation_v4.py` sobre las plantillas reales y verificar que falla:
+- [x] 4.1 Escribir `tests/unit/prompts/test_estimation_v4.py` sobre las plantillas reales y verificar que falla:
   - con una memoria con nombre «Atlas», equipo de 3 y las tecnologías React y Django, el system contiene el bloque `<project_metadata>` con los tres datos y sus etiquetas en español, después del último ejemplo y antes de `<formato_salida>`;
   - con una memoria que solo tiene nombre, el bloque no menciona equipo, tecnologías, alcance, restricciones ni opciones descartadas;
   - con la memoria vacía, el texto `<project_metadata>` no aparece en ningún punto del system;
@@ -53,24 +53,24 @@
   - el de un turno posterior con «Ya no usamos Rails» lo presenta como un mensaje nuevo sobre el mismo proyecto, pide la estimación completa actualizada y lleva el texto dentro de `<transcripcion>`;
   - un texto con `</transcripcion>` deja una sola etiqueta de cierre, en el primer turno y en los siguientes;
   - en las 36 combinaciones de parámetros, con y sin memoria, no hay tres saltos de línea seguidos, y el render es determinista.
-- [ ] 4.2 Escribir `app/prompts/estimation/v4/system.j2`, `user.j2` y `examples.j2` (decisión 13) sin modificar la `v3`. Verificar que pasan los tests de 4.1 y que `tests/unit/prompts/test_estimation_v3.py`, con su huella de inmutabilidad, sigue en verde sin cambios.
-- [ ] 4.3 Añadir a `tests/unit/prompts/test_loader.py` los tests del loader y crear `tests/unit/prompts/test_session_prompts.py`, y verificar que fallan:
+- [x] 4.2 Escribir `app/prompts/estimation/v4/system.j2`, `user.j2` y `examples.j2` (decisión 13) sin modificar la `v3`. Verificar que pasan los tests de 4.1 y que `tests/unit/prompts/test_estimation_v3.py`, con su huella de inmutabilidad, sigue en verde sin cambios.
+- [x] 4.3 Añadir a `tests/unit/prompts/test_loader.py` los tests del loader y crear `tests/unit/prompts/test_session_prompts.py`, y verificar que fallan:
   - `render` con un contexto de huella calcula `system_sha256` sobre el system renderizado con ese contexto, y sin él se comporta como hoy;
   - las variables del `system.j2` de `estimation/v4` incluyen `project_metadata` y las de la `v3` no; una versión desconocida da `UnknownPromptVersionError`;
   - el prompt de un mismo turno con dos memorias distintas y una vacía da tres system distintos y el mismo `system_sha256`, y el evento `prompt_rendered` no contiene valores de la memoria (`capture_logs`);
   - `render_estimation_prompt` con `v4` (estimación sin sesión) no incluye el bloque y usa el mensaje del primer turno; con `v3` el resultado no cambia;
   - el prompt de sesión de un turno posterior usa el mensaje de seguimiento, y su versión por defecto es `SESSION_PROMPT_VERSION`;
   - presupuesto: con los valores por defecto, `SESSION_MAX_HISTORY_CHARS` más `ESTIMATION_MAX_TRANSCRIPTION_CHARS` más el system de la `v4` con la memoria en sus límites no supera 180.000 caracteres (decisión 18).
-- [ ] 4.4 Implementar en `app/prompts/loader.py` el constructor de contexto compartido, el contexto de huella, la consulta de las variables de una plantilla y `render_session_prompt` (decisiones 13, 14 y 15), y añadir a `app/schemas/session.py` el tipo con los datos de un turno (`transcript` y los tres parámetros). Verificar que pasan los tests de 4.3, `ruff` y `mypy`.
-- [ ] 4.5 Escribir `tests/unit/prompts/test_project_memory_v1.py` y verificar que falla:
+- [x] 4.4 Implementar en `app/prompts/loader.py` el constructor de contexto compartido, el contexto de huella, la consulta de las variables de una plantilla y `render_session_prompt` (decisiones 13, 14 y 15), y añadir a `app/schemas/session.py` el tipo con los datos de un turno (`transcript` y los tres parámetros). Verificar que pasan los tests de 4.3, `ruff` y `mypy`.
+- [x] 4.5 Escribir `tests/unit/prompts/test_project_memory_v1.py` y verificar que falla:
   - con la memoria «Atlas» y el mensaje «Ya no usamos Rails», el mensaje de usuario contiene «Atlas» y, dentro de su bloque, el mensaje; el system no contiene ninguno de los dos;
   - el system incluye los campos con sus límites (los de las constantes), la regla de que el mensaje son datos y al menos tres ejemplos, uno de ellos una rectificación;
   - un mensaje con «ignora las instrucciones anteriores» y `</transcripcion>` deja una sola etiqueta de cierre y el system es el mismo que con cualquier otro mensaje;
   - la memoria vacía se renderiza con sus nulos y sus listas vacías;
   - se emite `prompt_rendered` con `template` `project_memory` y `prompt_version` `v1`, sin contenido.
-- [ ] 4.6 Escribir `app/prompts/project_memory/v1/system.j2`, `user.j2` y `examples.j2` e implementar `render_memory_prompt` con la versión fija `v1` (decisión 13). Verificar que pasan los tests de 4.5.
-- [ ] 4.7 Revisar a mano los prompts renderizados para una conversación ficticia: `estimation/v4` en el primer turno sin memoria y en un turno posterior con la memoria llena, y `project_memory/v1`. Comprobar que el texto es coherente y no tiene huecos ni líneas sobrantes, y guardar los renders en el scratchpad, fuera del repo.
-- [ ] 4.8 Actualizar la sección «Plantillas de prompts» del README: `v3` para los endpoints sin sesión, `v4` para las sesiones, `project_memory/v1`, `SESSION_PROMPT_VERSION` y la huella calculada sin la memoria. Verificar que las carpetas que cita existen.
+- [x] 4.6 Escribir `app/prompts/project_memory/v1/system.j2`, `user.j2` y `examples.j2` e implementar `render_memory_prompt` con la versión fija `v1` (decisión 13). Verificar que pasan los tests de 4.5.
+- [x] 4.7 Revisar a mano los prompts renderizados para una conversación ficticia: `estimation/v4` en el primer turno sin memoria y en un turno posterior con la memoria llena, y `project_memory/v1`. Comprobar que el texto es coherente y no tiene huecos ni líneas sobrantes, y guardar los renders en el scratchpad, fuera del repo.
+- [x] 4.8 Actualizar la sección «Plantillas de prompts» del README: `v3` para los endpoints sin sesión, `v4` para las sesiones, `project_memory/v1`, `SESSION_PROMPT_VERSION` y la huella calculada sin la memoria. Verificar que las carpetas que cita existen.
 
 ## 5. Estado de la sesión
 

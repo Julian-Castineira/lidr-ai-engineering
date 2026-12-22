@@ -1,0 +1,9 @@
+{% if follow_up %}
+El usuario envía un mensaje nuevo sobre el mismo proyecto. Tenlo en cuenta y devuelve la estimación completa y actualizada, terminada con la línea `**Cambios:**`:
+{% else %}
+Estima el proyecto descrito en esta transcripción de reunión:
+{% endif %}
+
+<transcripcion>
+{{ transcription }}
+</transcripcion>

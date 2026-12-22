@@ -1,8 +1,11 @@
-"""Contratos de las sesiones de estimación: la memoria del proyecto y sus límites."""
+"""Contratos de las sesiones de estimación: la memoria del proyecto, sus límites y el turno."""
 
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.estimation import DetailLevel, OutputFormat, ProjectType
 
 # Límites de la memoria del proyecto. La memoria se inserta en el system prompt de los turnos
 # siguientes, así que estos valores acotan cuánto texto puede fijar una conversación. Los usan la
@@ -72,3 +75,19 @@ class ProjectMetadata(BaseModel):
     def is_empty(self) -> bool:
         """Sin ningún hecho: el system prompt omite entonces el bloque de la memoria."""
         return self == ProjectMetadata()
+
+
+@dataclass(frozen=True)
+class TurnRequest:
+    """Datos de un turno ya validados: el mensaje del usuario y los parámetros de la estimación.
+
+    Los parámetros viajan en cada turno y no se guardan en la sesión, así que el usuario puede
+    pedir otro formato u otro nivel de detalle a mitad de conversación. La longitud de
+    `transcript` depende del turno y la comprueba el router antes de construir este objeto.
+    """
+
+    # Fuera del repr: el texto del usuario no debe acabar en un registro ni en una traza.
+    transcript: str = field(repr=False)
+    project_type: ProjectType
+    detail_level: DetailLevel
+    output_format: OutputFormat

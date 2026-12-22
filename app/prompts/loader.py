@@ -7,19 +7,38 @@ edita: un cambio de contenido crea la siguiente.
 La versión puede llegar de una petición HTTP y acaba formando parte de una ruta, así que se
 comprueba contra las carpetas existentes antes de cargar ninguna plantilla. Los valores del
 contexto se insertan tal cual (sin autoescape) y nunca se compilan como plantilla.
+
+Las estimaciones sin sesión y los turnos de una sesión comparten el constructor del contexto:
+desde la `v4`, las plantillas reciben además la memoria del proyecto y si el mensaje es de
+seguimiento. Las versiones anteriores no usan esas variables y su salida no cambia.
+
+El prompt de extracción de la memoria (`project_memory`) tiene la versión fijada en código: su
+salida la valida un esquema que cambia con el código, no con la configuración.
 """
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
 
 import structlog
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, meta
 
 from app.config import DEFAULT_ESTIMATION_PROMPT_VERSION, Settings, get_settings
 from app.context.examples import example_view, format_eur, load_examples
-from app.schemas.estimation import EstimationRequest
+from app.schemas.estimation import DetailLevel, EstimationRequest, OutputFormat, ProjectType
+from app.schemas.session import (
+    MAX_AGREED_SCOPE_CHARS,
+    MAX_CONSTRAINT_CHARS,
+    MAX_PROJECT_NAME_CHARS,
+    MAX_REJECTED_OPTION_CHARS,
+    MAX_TEAM_SIZE,
+    MAX_TECHNOLOGY_CHARS,
+    MIN_TEAM_SIZE,
+    ProjectMetadata,
+    TurnRequest,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -28,7 +47,20 @@ VERSION_PATTERN = re.compile(r"v[1-9][0-9]*")
 PROMPTS_DIR = Path(__file__).resolve().parent
 
 ESTIMATION_USE_CASE = "estimation"
+PROJECT_MEMORY_USE_CASE = "project_memory"
+PROJECT_MEMORY_PROMPT_VERSION = "v1"
 TRANSCRIPTION_TAG = "transcripcion"
+
+# Límites que el prompt de extracción indica al modelo: los mismos que aplica la fusión.
+_MEMORY_LIMITS = {
+    "project_name_chars": MAX_PROJECT_NAME_CHARS,
+    "min_team_size": MIN_TEAM_SIZE,
+    "max_team_size": MAX_TEAM_SIZE,
+    "agreed_scope_chars": MAX_AGREED_SCOPE_CHARS,
+    "technology_chars": MAX_TECHNOLOGY_CHARS,
+    "constraint_chars": MAX_CONSTRAINT_CHARS,
+    "rejected_option_chars": MAX_REJECTED_OPTION_CHARS,
+}
 
 
 class UnknownPromptVersionError(ValueError):
@@ -51,8 +83,9 @@ class PromptLoader:
     def __init__(self, root: Path = PROMPTS_DIR) -> None:
         self._root = root
         self._versions: dict[str, tuple[str, ...]] = {}
+        self._source = FileSystemLoader(root, encoding="utf-8")
         self._env = Environment(
-            loader=FileSystemLoader(root, encoding="utf-8"),
+            loader=self._source,
             undefined=StrictUndefined,
             trim_blocks=True,
             lstrip_blocks=True,
@@ -87,20 +120,47 @@ class PromptLoader:
         if version not in available:
             raise UnknownPromptVersionError(use_case, version, available)
 
-    def render(self, use_case: str, version: str, context: Mapping[str, object]) -> tuple[str, str]:
+    def template_variables(
+        self, use_case: str, version: str, template: str = "system.j2"
+    ) -> frozenset[str]:
+        """Variables que una plantilla espera del contexto: las que usa sin declararlas.
+
+        Solo ve las que la plantilla usa directamente; no sigue sus `include`. Lanza
+        `UnknownPromptVersionError` si la versión no existe.
+        """
+        if template not in TEMPLATE_FILES:
+            raise ValueError(f"La plantilla debe ser una de: {', '.join(TEMPLATE_FILES)}.")
+        self.check_version(use_case, version)
+        source, _, _ = self._source.get_source(self._env, f"{use_case}/{version}/{template}")
+        return frozenset(meta.find_undeclared_variables(self._env.parse(source)))
+
+    def render(
+        self,
+        use_case: str,
+        version: str,
+        context: Mapping[str, object],
+        *,
+        fingerprint_context: Mapping[str, object] | None = None,
+    ) -> tuple[str, str]:
         """System prompt y mensaje de usuario de la versión pedida, con su evento de registro.
 
         Registra la huella del system prompt, nunca su texto ni nada derivado del mensaje de
-        usuario (que contiene los datos de la petición).
+        usuario (que contiene los datos de la petición). Si el system prompt incluye datos
+        derivados de los mensajes del usuario, `fingerprint_context` es el mismo contexto sin
+        ellos: la huella se calcula entonces sobre el system prompt renderizado con él.
         """
         self.check_version(use_case, version)
-        system = self._env.get_template(f"{use_case}/{version}/system.j2").render(context)
+        system_template = self._env.get_template(f"{use_case}/{version}/system.j2")
+        system = system_template.render(context)
         user = self._env.get_template(f"{use_case}/{version}/user.j2").render(context)
+        fingerprint = (
+            system if fingerprint_context is None else system_template.render(fingerprint_context)
+        )
         logger.info(
             "prompt_rendered",
             template=use_case,
             prompt_version=version,
-            system_sha256=hashlib.sha256(system.encode("utf-8")).hexdigest(),
+            system_sha256=hashlib.sha256(fingerprint.encode("utf-8")).hexdigest(),
         )
         return system, user
 
@@ -131,14 +191,101 @@ def render_estimation_prompt(
     transcripción se hacen aquí; la plantilla solo los presenta. Lanza
     `UnknownPromptVersionError` si la versión no existe.
     """
+    context = _estimation_context(
+        text=request.transcription,
+        project_type=request.project_type,
+        detail_level=request.detail_level,
+        output_format=request.output_format,
+        settings=settings or get_settings(),
+    )
+    return (loader or get_prompt_loader()).render(ESTIMATION_USE_CASE, version, context)
+
+
+def render_session_prompt(
+    turn: TurnRequest,
+    version: str | None = None,
+    *,
+    project_metadata: ProjectMetadata,
+    follow_up: bool,
+    settings: Settings | None = None,
+    loader: PromptLoader | None = None,
+) -> tuple[str, str]:
+    """`(system, user)` de un turno de una sesión, con la memoria vigente del proyecto.
+
+    `follow_up` distingue el mensaje del primer turno (la transcripción) del de los siguientes
+    (un mensaje nuevo sobre el mismo proyecto). La versión por defecto es la de las sesiones
+    (`SESSION_PROMPT_VERSION`). La huella registrada se calcula sin la memoria, que son datos
+    del usuario: identifica la versión, la configuración y los parámetros del turno.
+    """
     settings = settings or get_settings()
-    rates = settings.estimation_hourly_rates
+    context = _estimation_context(
+        text=turn.transcript,
+        project_type=turn.project_type,
+        detail_level=turn.detail_level,
+        output_format=turn.output_format,
+        settings=settings,
+        project_metadata=project_metadata,
+        follow_up=follow_up,
+    )
+    return (loader or get_prompt_loader()).render(
+        ESTIMATION_USE_CASE,
+        version or settings.session_prompt_version,
+        context,
+        fingerprint_context={**context, "project_metadata": None},
+    )
+
+
+def render_memory_prompt(
+    project_metadata: ProjectMetadata,
+    message: str,
+    *,
+    loader: PromptLoader | None = None,
+) -> tuple[str, str]:
+    """`(system, user)` de la extracción de la memoria para un mensaje del usuario.
+
+    El system prompt es estático: instrucciones, límites de cada campo y ejemplos; no contiene
+    nada de la petición, así que su huella lo identifica sin exponer datos. La memoria vigente
+    (JSON en una línea) y el mensaje viajan en el mensaje de usuario, el mensaje dentro de su
+    bloque y con la etiqueta de cierre neutralizada.
+    """
     context = {
-        "project_type": request.project_type.value,
-        "detail_level": request.detail_level.value,
-        "output_format": request.output_format.value,
-        "transcription": neutralize_closing_tag(request.transcription),
+        "limits": _MEMORY_LIMITS,
+        "memory": json.dumps(project_metadata.model_dump(), ensure_ascii=False),
+        "message": neutralize_closing_tag(message),
+    }
+    return (loader or get_prompt_loader()).render(
+        PROJECT_MEMORY_USE_CASE, PROJECT_MEMORY_PROMPT_VERSION, context
+    )
+
+
+def _estimation_context(
+    *,
+    text: str,
+    project_type: ProjectType,
+    detail_level: DetailLevel,
+    output_format: OutputFormat,
+    settings: Settings,
+    project_metadata: ProjectMetadata | None = None,
+    follow_up: bool = False,
+) -> dict[str, object]:
+    """Contexto de las plantillas de estimación, con o sin sesión.
+
+    `project_metadata` es nulo cuando no hay memoria o está vacía: la plantilla omite entonces
+    su bloque. Sus valores llegan saneados por la fusión (`app/services/project_memory.py`).
+    """
+    rates = settings.estimation_hourly_rates
+    memory = (
+        None
+        if project_metadata is None or project_metadata.is_empty()
+        else project_metadata.model_dump()
+    )
+    return {
+        "project_type": project_type.value,
+        "detail_level": detail_level.value,
+        "output_format": output_format.value,
+        "transcription": neutralize_closing_tag(text),
         "rates": [{"role": role, "amount": format_eur(rate)} for role, rate in rates.items()],
         "examples": [example_view(example, rates) for example in load_examples(rates)],
+        "project_metadata": memory,
+        "follow_up": follow_up,
     }
-    return (loader or get_prompt_loader()).render(ESTIMATION_USE_CASE, version, context)

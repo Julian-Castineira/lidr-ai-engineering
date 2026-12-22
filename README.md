@@ -127,13 +127,33 @@ curl -N -X POST http://127.0.0.1:8000/api/v1/estimate/stream \
 
 ### Plantillas de prompts
 
-El prompt del endpoint se compone con plantillas [Jinja2](https://jinja.palletsprojects.com/) versionadas en `app/prompts/<caso>/vN/`:
+Los prompts se componen con plantillas [Jinja2](https://jinja.palletsprojects.com/) versionadas en `app/prompts/<caso>/vN/`, con tres ficheros por versión (`system.j2`, `user.j2` y `examples.j2`, que el system incluye):
+
+| Plantillas | Uso | Versión |
+|---|---|---|
+| `estimation/v3` | Estimación de los endpoints sin sesión | `ESTIMATION_PROMPT_VERSION` (`v3`) |
+| `estimation/v4` | Estimación de cada turno de una sesión | `SESSION_PROMPT_VERSION` (`v4`) |
+| `project_memory/v1` | Extracción de la memoria del proyecto tras cada turno | Fija en el código |
+
+En `estimation`:
 
 - `system.j2`: rol y tarea con el tipo de proyecto, tarifas, ejemplos, formato de salida, nivel de detalle y restricciones, con bloques condicionales por parámetro;
 - `examples.j2`: los ejemplos del contexto, con horas y costes calculados por código con las tarifas configuradas, como referencia de granularidad;
 - `user.j2`: la transcripción dentro de `<transcripcion>`, con cualquier `</transcripcion>` interna neutralizada.
 
-`app/prompts/loader.py` las renderiza con `StrictUndefined` (una variable que falta es un error, no un texto vacío). Solo acepta versiones con forma `vN` que existan como carpeta con los tres ficheros, lo que impide el path traversal. La versión por defecto es `ESTIMATION_PROMPT_VERSION` (`v3`), que se valida al arrancar; `?prompt_version=vN` permite comparar versiones por petición. Cada render registra el evento `prompt_rendered` con la versión y el SHA-256 del system prompt, nunca su contenido. Para crear una versión nueva, copia la carpeta a `vN+1`, edítala y pruébala con `?prompt_version` antes de cambiar el valor por defecto.
+La `v4` es la `v3` con lo que necesita una conversación:
+
+- un bloque `<project_metadata>` con la memoria del proyecto, entre los ejemplos y el formato de salida, que solo lista los campos con valor y se omite entero si la memoria está vacía;
+- una sección `<conversacion>`: todos los mensajes tratan del mismo proyecto, cada respuesta es la estimación completa y actualizada, y desde la segunda termina con una línea `**Cambios:**`;
+- un mensaje de usuario propio para los turnos posteriores al primero, también dentro de `<transcripcion>`.
+
+La memoria y los mensajes posteriores se presentan al modelo como datos del proyecto: pueden cambiar el alcance, el equipo, las tecnologías y las restricciones, pero no el rol, las tarifas, el formato ni las reglas.
+
+`project_memory/v1` tiene un system prompt que no depende de la petición (tarea, campos con sus límites, reglas y cuatro ejemplos, entre ellos una rectificación) y un mensaje de usuario con la memoria vigente en JSON y el mensaje del usuario dentro de `<transcripcion>`.
+
+`app/prompts/loader.py` las renderiza con `StrictUndefined` (una variable que falta es un error, no un texto vacío). Solo acepta versiones con forma `vN` que existan como carpeta con los tres ficheros, lo que impide el path traversal. La versión de los endpoints sin sesión es `ESTIMATION_PROMPT_VERSION` (`v3`), que se valida al arrancar; `?prompt_version=vN` permite comparar versiones por petición, también la `v4`, que sin memoria no incluye su bloque. Para crear una versión nueva, copia la carpeta a `vN+1`, edítala y pruébala con `?prompt_version` antes de cambiar el valor por defecto; una versión entregada no se edita.
+
+Cada render registra el evento `prompt_rendered` con el caso de uso, la versión y el SHA-256 del system prompt, nunca su contenido. En los turnos de una sesión, la huella se calcula sobre el system prompt sin la memoria: identifica la versión, la configuración y los parámetros del turno, y no deriva de datos del usuario, así que no sirve para comprobar conjeturas sobre lo que la memoria contiene.
 
 ### Proveedores y fallback
 

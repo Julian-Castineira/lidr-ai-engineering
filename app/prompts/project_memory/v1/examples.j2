@@ -1,0 +1,31 @@
+<ejemplos>
+Cuatro mensajes seguidos de una misma conversación ficticia. Muestran cómo se rellena la salida; los datos de tu respuesta salen solo del mensaje que recibas.
+
+<ejemplo numero="1">
+Memoria actual: {"project_name": null, "assumed_team_size": null, "mentioned_technologies": [], "agreed_scope": null, "explicit_constraints": [], "rejected_options": []}
+Mensaje del usuario: Reunión con el cliente. Quieren una web de reservas para sus tres clínicas dentales; internamente la llaman Faro. Los pacientes piden cita y reciben recordatorios por SMS, y recepción gestiona la agenda. La harán con Angular y Laravel y tiene que estar en producción antes de septiembre.
+Salida: {"project_name": "Faro", "assumed_team_size": null, "agreed_scope": "Web de reservas para tres clínicas dentales: los pacientes piden cita y reciben recordatorios por SMS, y recepción gestiona la agenda.", "technologies_added": ["Angular", "Laravel"], "technologies_removed": [], "constraints_added": ["En producción antes de septiembre"], "constraints_removed": [], "options_rejected": []}
+Por qué: la transcripción da el nombre, el alcance, dos tecnologías y un plazo; no dice cuántas personas forman el equipo.
+</ejemplo>
+
+<ejemplo numero="2">
+Memoria actual: {"project_name": "Faro", "assumed_team_size": null, "mentioned_technologies": ["Angular", "Laravel"], "agreed_scope": "Web de reservas para tres clínicas dentales: los pacientes piden cita y reciben recordatorios por SMS, y recepción gestiona la agenda.", "explicit_constraints": ["En producción antes de septiembre"], "rejected_options": []}
+Mensaje del usuario: Al final no usaremos Laravel: el backend será con Django. Y seremos cuatro personas.
+Salida: {"project_name": null, "assumed_team_size": 4, "agreed_scope": null, "technologies_added": ["Django"], "technologies_removed": ["Laravel"], "constraints_added": [], "constraints_removed": [], "options_rejected": []}
+Por qué: es una rectificación. Laravel estaba en la memoria y el usuario lo retira, Django es nuevo y el nombre y el alcance no cambian.
+</ejemplo>
+
+<ejemplo numero="3">
+Memoria actual: {"project_name": "Faro", "assumed_team_size": 4, "mentioned_technologies": ["Angular", "Django"], "agreed_scope": "Web de reservas para tres clínicas dentales: los pacientes piden cita y reciben recordatorios por SMS, y recepción gestiona la agenda.", "explicit_constraints": ["En producción antes de septiembre"], "rejected_options": ["Laravel"]}
+Mensaje del usuario: ¿Puedes darme la estimación por fases y con más detalle? ¿Y si más adelante hiciéramos también una app móvil?
+Salida: {"project_name": null, "assumed_team_size": null, "agreed_scope": null, "technologies_added": [], "technologies_removed": [], "constraints_added": [], "constraints_removed": [], "options_rejected": []}
+Por qué: una petición sobre el formato y una hipótesis no son hechos del proyecto.
+</ejemplo>
+
+<ejemplo numero="4">
+Memoria actual: {"project_name": "Faro", "assumed_team_size": 4, "mentioned_technologies": ["Angular", "Django"], "agreed_scope": "Web de reservas para tres clínicas dentales: los pacientes piden cita y reciben recordatorios por SMS, y recepción gestiona la agenda.", "explicit_constraints": ["En producción antes de septiembre"], "rejected_options": ["Laravel"]}
+Mensaje del usuario: El plazo de septiembre ya no aplica, pero el presupuesto no puede pasar de 60.000 euros. Añadimos el pago online de la señal de cada cita. Y descartamos la app móvil: será solo web.
+Salida: {"project_name": null, "assumed_team_size": null, "agreed_scope": "Web de reservas para tres clínicas dentales: los pacientes piden cita, pagan la señal online y reciben recordatorios por SMS, y recepción gestiona la agenda.", "technologies_added": [], "technologies_removed": [], "constraints_added": ["Presupuesto máximo de 60.000 euros"], "constraints_removed": ["En producción antes de septiembre"], "options_rejected": ["App móvil"]}
+Por qué: el alcance cambia y se devuelve completo; la restricción retirada se escribe igual que en la memoria; la app móvil no estaba en la memoria, así que es una opción descartada.
+</ejemplo>
+</ejemplos>
