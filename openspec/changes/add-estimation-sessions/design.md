@@ -274,7 +274,9 @@ Reglas de `<conversacion>`:
 
 `estimation/v4/user.j2` usa la variable `follow_up`: en el primer turno conserva el texto de la `v3` y en los siguientes presenta el texto como un mensaje nuevo y pide la estimación actualizada. En los dos casos el texto va en `<transcripcion>`. `examples.j2` es una copia del de la `v3`.
 
-`project_memory/v1` tiene un system prompt estático (tarea, campos con sus límites, reglas y tres ejemplos, uno de rectificación) y un mensaje de usuario con la memoria vigente en JSON y el mensaje del usuario dentro de `<transcripcion>`. Su versión es una constante en código y se comprueba al arrancar.
+`project_memory/v1` tiene un system prompt estático (tarea, campos con sus límites, reglas y cuatro ejemplos de una misma conversación ficticia, uno de rectificación) y un mensaje de usuario con la memoria vigente en JSON y el mensaje del usuario dentro de `<transcripcion>`. Su versión es una constante en código y se comprueba al arrancar.
+
+**Ajuste tras la verificación real.** Con la primera redacción, al retirar una tecnología que el alcance nombraba («landing conectada a HubSpot»), la extracción la movía a `rejected_options` pero dejaba el alcance sin tocar, y la memoria quedaba contradictoria: ocurrió en 3 de 3 llamadas. Se añadió la regla «si el usuario retira o sustituye algo que el alcance de la memoria nombra, el alcance también cambia». En una evaluación de seis casos con la API real (10 llamadas, sin caché), el resultado pasó de 7/10 a 10/10 sin alterar los casos de control: tecnología que el alcance no nombra, petición de formato, funcionalidad retirada, transcripción inicial y cambio del tamaño del equipo. La plantilla no estaba entregada, así que se ajusta sin crear una versión nueva.
 
 `render_estimation_prompt` y el nuevo `render_session_prompt` comparten el constructor del contexto, que siempre incluye `project_metadata` (nulo si la memoria está vacía) y `follow_up`. La `v3` no usa esas variables y su salida no cambia: lo garantiza el test que fija su hash. Así `?prompt_version=v4` también funciona en los endpoints sin sesión.
 
