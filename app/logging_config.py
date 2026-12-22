@@ -3,8 +3,9 @@
 Los eventos de la aplicación (`structlog.get_logger(__name__)`) y los de terceros (uvicorn,
 LiteLLM, httpx…) salen por el mismo handler: una línea JSON por evento en test y
 production, o consola legible en development (`LOG_FORMAT` lo fuerza). El contexto por
-petición (`request_id`) se añade con `structlog.contextvars`. Nunca se registra contenido:
-los campos con nombre sensible se sustituyen por `[REDACTED]` como segunda barrera.
+petición (`request_id` y, en las sesiones, `session`) se añade con `structlog.contextvars`.
+Nunca se registra contenido: los campos con nombre sensible se sustituyen por `[REDACTED]`
+como segunda barrera, y el identificador de una sesión solo aparece abreviado.
 """
 
 import logging
@@ -33,9 +34,30 @@ SDK_LOGGERS = (
 )
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 SENSITIVE_KEYS = frozenset(
-    {"api_key", "messages", "content", "transcription", "prompt", "system", "estimation"}
+    {
+        "api_key",
+        "messages",
+        "content",
+        "transcription",
+        "transcript",
+        "prompt",
+        "system",
+        "estimation",
+        "history",
+        "project_metadata",
+        "session_id",
+    }
 )
 REDACTED = "[REDACTED]"
+# El identificador de una sesión es su única credencial: los registros solo muestran su inicio,
+# que basta para seguirla y deja sin revelar 90 de los 122 bits aleatorios de un UUID versión 4.
+SESSION_ID_LOG_CHARS = 8
+# Carácter de un segmento de ruta: cualquiera menos los que lo terminan en una URL o en un texto.
+_SEGMENT_CHAR = r"""[^/?#\s"']"""
+# El segmento que sigue a `/sessions/`: sus primeros caracteres (grupo 1) y el resto.
+_SESSION_PATH = re.compile(
+    rf"(?<=/sessions/)({_SEGMENT_CHAR}{{{SESSION_ID_LOG_CHARS}}}){_SEGMENT_CHAR}+"
+)
 # Marca el handler que instala configure_logging, para no tocar los de pytest o Streamlit.
 _HANDLER_FLAG = "_app_structured_logging"
 
@@ -46,6 +68,20 @@ def redact_sensitive(
     """Sustituye el valor de los campos con nombre sensible (segunda barrera de privacidad)."""
     for key in SENSITIVE_KEYS.intersection(event_dict):
         event_dict[key] = REDACTED
+    return event_dict
+
+
+def abbreviate_session_paths(
+    _logger: Any, _method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Recorta el identificador de sesión de las rutas `/sessions/<id>` en los valores de texto.
+
+    Uvicorn registra la ruta completa en su línea de acceso, y una traza de error puede citarla:
+    sin este recorte, cada petición dejaría escrita la credencial de la sesión.
+    """
+    for key, value in event_dict.items():
+        if isinstance(value, str) and "/sessions/" in value:
+            event_dict[key] = _SESSION_PATH.sub(r"\1", value)
     return event_dict
 
 
@@ -64,6 +100,8 @@ def _shared_processors() -> list[Processor]:
         redact_sensitive,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
+        # El último: también recorre el texto de las trazas que acaban de renderizarse.
+        abbreviate_session_paths,
     ]
 
 
@@ -130,6 +168,16 @@ _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 def new_request_id() -> str:
     return uuid.uuid4().hex
+
+
+def bind_session(session_id: str) -> None:
+    """Añade el identificador abreviado de la sesión a los registros de la petición en curso.
+
+    Debe llamarse desde la tarea de la petición (un endpoint o una dependencia `async`): una
+    dependencia síncrona se ejecuta en un hilo con una copia del contexto y el campo no
+    llegaría al resto de la petición. `RequestIdMiddleware` lo retira al terminar.
+    """
+    structlog.contextvars.bind_contextvars(session=session_id[:SESSION_ID_LOG_CHARS])
 
 
 class RequestIdMiddleware:

@@ -112,8 +112,8 @@
 
 ## 8. Endpoints, arranque y registro
 
-- [ ] 8.1 Ampliar `FakeLiteLLM` en `tests/conftest.py` con una espera opcional que retiene una llamada asíncrona hasta que el test la libera, y cubrirla en `tests/unit/test_fakes.py`. Verificar que pasa y que el resto de los tests no cambia.
-- [ ] 8.2 Escribir `tests/unit/test_sessions_endpoint.py` con `httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")` y `FakeLiteLLM`, y verificar que falla:
+- [x] 8.1 Ampliar `FakeLiteLLM` en `tests/conftest.py` con una espera opcional que retiene una llamada asíncrona hasta que el test la libera, y cubrirla en `tests/unit/test_fakes.py`. Verificar que pasa y que el resto de los tests no cambia.
+- [x] 8.2 Escribir `tests/unit/test_sessions_endpoint.py` con `httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")` y `FakeLiteLLM`, y verificar que falla:
   - **test de continuidad del enunciado:** dos turnos en la misma sesión; la memoria se actualiza y el system del segundo turno contiene `<project_metadata>` con el nombre del proyecto;
   - **test de la ventana del enunciado:** tras 8 turnos, ninguna consulta lleva más de `SESSION_MAX_TURNS` turnos anteriores y todas llevan el system prompt; la del noveno lleva los 12 mensajes de los turnos 3 a 8 y el mensaje nuevo, y el estado informa `turn_count` 8, `history_turns` 6 y `max_turns` 6;
   - creación: 201, UUID versión 4, contadores a cero, memoria vacía y ninguna llamada al LLM;
@@ -128,21 +128,21 @@
   - el mismo primer mensaje en una segunda sesión responde con `cache_hit` verdadero, `cost_usd` 0 y sin ninguna llamada al LLM;
   - con el principal en 529, responde el respaldo (`provider` `gemini`, `fallback_used` verdadero);
   - `?prompt_version=v3` se ignora y la respuesta tiene `prompt_version` `v4`.
-- [ ] 8.3 Implementar `app/routers/sessions.py` con los tres endpoints, las dependencias (store, sesión con el campo `session` vinculado al registro y turno validado) y los modelos de respuesta y de error en `app/schemas/session.py` (decisiones 1, 2, 6 y 16). Verificar que pasan los tests de 8.2, `ruff` y `mypy`.
-- [ ] 8.4 Añadir a `tests/unit/test_app.py` los tests del arranque y de OpenAPI y verificar que fallan:
+- [x] 8.3 Implementar `app/routers/sessions.py` con los tres endpoints, las dependencias (store, sesión con el campo `session` vinculado al registro y turno validado) y los modelos de respuesta y de error en `app/schemas/session.py` (decisiones 1, 2, 6 y 16). Verificar que pasan los tests de 8.2, `ruff` y `mypy`.
+- [x] 8.4 Añadir a `tests/unit/test_app.py` los tests del arranque y de OpenAPI y verificar que fallan:
   - con `SESSION_PROMPT_VERSION` `v3`, el arranque falla con un error que nombra la variable; con `v99`, nombra la variable y las versiones disponibles;
   - el arranque crea el store con los valores de la configuración;
   - `/openapi.json` incluye las tres rutas de sesión (el test de rutas existente se actualiza), el cuerpo `multipart/form-data` del turno con sus cuatro campos y los valores admitidos de cada parámetro, y las respuestas 400, 404 y 409.
-- [ ] 8.5 Registrar el router y crear el store en `app/main.py`, validar al arrancar la versión de las sesiones y la del prompt de extracción (decisión 14) y ampliar la descripción de OpenAPI. Verificar que pasan los tests de 8.4 y el resto de `test_app.py`.
-- [ ] 8.6 Escribir los tests de registro en `tests/unit/test_logging_config.py` y `tests/unit/test_logging_end_to_end.py` y verificar que fallan:
+- [x] 8.5 Registrar el router y crear el store en `app/main.py`, validar al arrancar la versión de las sesiones y la del prompt de extracción (decisión 14) y ampliar la descripción de OpenAPI. Verificar que pasan los tests de 8.4 y el resto de `test_app.py`.
+- [x] 8.6 Escribir los tests de registro en `tests/unit/test_logging_config.py` y `tests/unit/test_logging_end_to_end.py` y verificar que fallan:
   - los campos `transcript`, `history`, `project_metadata` y `session_id` salen como `[REDACTED]`;
   - una línea de acceso de uvicorn a `/api/v1/sessions/3f2a9c1e-5b7d-4e8a-9c1f-2d3e4f5a6b7c/estimate` muestra `/api/v1/sessions/3f2a9c1e` y no el identificador completo, en JSON y en consola;
   - un turno completo por HTTP con el registro en DEBUG y formato JSON: ninguna línea contiene «Ana Pérez», «Atlas», el texto de la estimación, la API key ni el identificador completo, y los eventos de la petición llevan `session` con 8 caracteres;
   - una petición a una sesión inexistente no deja el identificador completo en ningún registro;
   - una petición posterior a `POST /api/v1/estimate` no lleva el campo `session`;
   - `session_created` informa el número de sesiones activas.
-- [ ] 8.7 Ampliar `SENSITIVE_KEYS` y añadir a `app/logging_config.py` el procesador que recorta el identificador en las rutas `/sessions/<id>` (decisión 17). Verificar que pasan los tests de 8.6 y que los tests de registro existentes siguen en verde.
-- [ ] 8.8 Actualizar la documentación y verificar que los comandos del README funcionan tal como están escritos contra el servicio levantado:
+- [x] 8.7 Ampliar `SENSITIVE_KEYS` y añadir a `app/logging_config.py` el procesador que recorta el identificador en las rutas `/sessions/<id>` (decisión 17). Verificar que pasan los tests de 8.6 y que los tests de registro existentes siguen en verde.
+- [x] 8.8 Actualizar la documentación y verificar que los comandos del README funcionan tal como están escritos contra el servicio levantado:
   - README, sección nueva «Sesiones de estimación»: los tres endpoints con ejemplos de `curl` (con `--form-string` para `transcript`), la ventana y sus dos límites, la memoria y cómo se extrae, por qué las sesiones viven en la memoria del proceso (un solo worker, se pierden al reiniciar), los códigos 400, 404, 409 y 422, la privacidad y que `cost_usd` es el de la estimación;
   - README, «Estructura» y «Registros y trazabilidad» (eventos nuevos e identificador abreviado);
   - `CLAUDE.md` (estructura, módulos nuevos y el umbral de 100.000 tokens de prompt del modelo principal como restricción de cualquier presupuesto de contexto) y el `context` de `openspec/config.yaml` (endpoints de sesión, `v4`, `python-multipart`).

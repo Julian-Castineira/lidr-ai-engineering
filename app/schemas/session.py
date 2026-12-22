@@ -1,11 +1,13 @@
-"""Contratos de las sesiones de estimación: la memoria del proyecto, sus límites y el turno."""
+"""Contratos de las sesiones de estimación: la memoria del proyecto, sus límites, el turno y
+las respuestas HTTP."""
 
+import uuid
 from dataclasses import dataclass, field
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.estimation import DetailLevel, OutputFormat, ProjectType
+from app.schemas.estimation import DetailLevel, EstimationResponse, OutputFormat, ProjectType
 
 # Límites de la memoria del proyecto. La memoria se inserta en el system prompt de los turnos
 # siguientes, así que estos valores acotan cuánto texto puede fijar una conversación. Los usan la
@@ -91,3 +93,47 @@ class TurnRequest:
     project_type: ProjectType
     detail_level: DetailLevel
     output_format: OutputFormat
+
+
+class SessionStateResponse(BaseModel):
+    """Estado de una sesión, sin el contenido de la conversación."""
+
+    session_id: uuid.UUID = Field(
+        description=(
+            "Identificador de la sesión (UUID versión 4). Es su única credencial: quien lo "
+            "conoce puede leer la memoria y continuar la conversación."
+        )
+    )
+    turn_count: int = Field(ge=0, description="Turnos completados desde que se creó la sesión.")
+    history_turns: int = Field(
+        ge=0, description="Turnos que conserva el historial (como máximo, `max_turns`)."
+    )
+    max_turns: int = Field(
+        ge=1,
+        description="Máximo de turnos anteriores que lleva cada consulta (SESSION_MAX_TURNS).",
+    )
+    project_metadata: ProjectMetadata = Field(description="Memoria vigente del proyecto.")
+
+
+class SessionEstimationResponse(EstimationResponse):
+    """Respuesta de un turno: la de `POST /api/v1/estimate`, referida a la consulta de
+    estimación, más cómo queda la sesión."""
+
+    session_id: uuid.UUID = Field(description="Sesión a la que pertenece el turno.")
+    turn: int = Field(ge=1, description="Número del turno dentro de la sesión, desde 1.")
+    project_metadata: ProjectMetadata = Field(description="Memoria del proyecto tras el turno.")
+    memory_updated: bool = Field(description="Verdadero si la memoria ha cambiado en este turno.")
+
+
+# Errores propios de las sesiones. No son errores del LLM, así que no amplían `ErrorType` (el
+# contrato de la pasarela); el cuerpo tiene la misma forma: {"detail": {"error_type", "message"}}.
+SessionErrorType = Literal["session_not_found", "session_busy"]
+
+
+class SessionErrorDetail(BaseModel):
+    error_type: SessionErrorType
+    message: str
+
+
+class SessionErrorResponse(BaseModel):
+    detail: SessionErrorDetail

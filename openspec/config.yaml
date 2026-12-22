@@ -19,7 +19,18 @@ context: |
   POST /api/v1/estimate y POST /api/v1/estimate/stream (Server-Sent Events delta, done y
   error; la validación 422 antes de abrir el stream), estimador de proyectos a partir de la
   transcripción de una reunión, con project_type, detail_level y output_format tipados y
-  ?prompt_version opcional (versión vigente v3, ESTIMATION_PROMPT_VERSION). Interfaz en
+  ?prompt_version opcional (versión vigente v3, ESTIMATION_PROMPT_VERSION). Sesiones de
+  estimación (conversación de varios turnos sobre un mismo proyecto): POST /api/v1/sessions,
+  GET /api/v1/sessions/{session_id} y POST /api/v1/sessions/{session_id}/estimate (formulario
+  multipart/form-data con transcript y los tres parámetros), con las plantillas estimation/v4
+  (SESSION_PROMPT_VERSION, validada al arrancar: debe usar la memoria del proyecto) y
+  project_memory/v1 (extracción de la memoria). Estado en la memoria del proceso
+  (app/services/sessions.py, tras el protocolo SessionStore: un solo worker, caducidad
+  SESSION_TTL_S y máximo SESSION_MAX_SESSIONS) con ventana deslizante (SESSION_MAX_TURNS
+  turnos y SESSION_MAX_HISTORY_CHARS caracteres). Memoria del proyecto (project_metadata,
+  app/services/project_memory.py): el LLM extrae un delta con salida estructurada y el código
+  lo fusiona de forma determinista; app/services/session_service.py orquesta el turno con un
+  único punto de guardado. Errores propios: 404 session_not_found y 409 session_busy. Interfaz en
   streamlit_app.py (raíz): formulario que llama por HTTP al endpoint en streaming con el
   cliente httpx de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S),
   sin importar app.services ni API keys. experiments/ para scripts
@@ -27,6 +38,7 @@ context: |
   independientes en ejercicios/sesion-NN/.
   Stack y versiones: Python 3.11+ (3.12 en .python-version) gestionado con uv
   (pyproject.toml + uv.lock, sin build backend); FastAPI 0.165 y uvicorn 0.54;
+  python-multipart 0.0.34 (formulario de los turnos de sesión);
   anthropic 2.x (usa httpx2, que también usa el TestClient de Starlette),
   pydantic-settings 2.x, jinja2 3.1 (plantillas de prompts), streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
   httpx 0.29 (cliente de la interfaz; tests con httpx.MockTransport),
@@ -34,17 +46,22 @@ context: |
   precios local), redis-py 8 (Redis 8.12 opcional vía docker-compose.yml, CACHE_URL; sin
   él la caché es en memoria), structlog 26 (registro estructurado en app/logging_config.py:
   consola en development y JSON en test/production, LOG_FORMAT; request_id por petición vía
-  X-Request-ID, uno nuevo por envío del formulario; eventos llm_call_started/completed/failed; tests de
+  X-Request-ID, uno nuevo por envío del formulario; en las sesiones, campo session con los 8
+  primeros caracteres del identificador, que es una credencial y nunca se registra completo;
+  eventos llm_call_started/completed/failed; tests de
   registro con structlog.testing.capture_logs); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
   modo strict.
   Modelos de IA y proveedores: Anthropic y Google Gemini a través de la pasarela. Principal
   LLM_PROVIDER + LLM_MODEL (anthropic / claude-haiku-5-5) y respaldos en LLM_FALLBACK_MODELS
   (gemini/gemini-3.5-flash-lite; none los desactiva), con ANTHROPIC_API_KEY y GEMINI_API_KEY.
   claude-haiku-4-5-20251001 solo como modelo legacy de experimentos. Costes con la tabla
-  propia de pricing.py, no con la de LiteLLM.
+  propia de pricing.py, no con la de LiteLLM. claude-haiku-5-5 cobra el tramo alto (5 veces
+  más) a toda la petición si el prompt supera 100.000 tokens: todo presupuesto de contexto
+  (transcripción, historial, memoria, adjuntos) debe dejar el peor caso por debajo.
   Modelo, parámetros y precios en configuración (variables LLM_*), nunca en el código de
   negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*).
-  Nunca se registran transcripciones ni salidas del modelo. El SDK 2.x usa la API
+  Nunca se registran transcripciones, mensajes de sesión, la memoria del proyecto ni salidas
+  del modelo. El SDK 2.x usa la API
   2026-10-21, que elimina temperature/top_p/top_k en todos los modelos; solo las llamadas
   legacy de experiments/ usan la API 2023-06-01. LiteLLM envía a Anthropic la 2023-06-01 (no
   configurable): la pasarela no envía parámetros de muestreo.

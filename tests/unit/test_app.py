@@ -2,6 +2,8 @@
 
 import logging
 from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +12,9 @@ from pydantic import ValidationError
 from app import __version__
 from app.config import Settings, get_settings
 from app.main import SDK_LOGGERS, app
+from app.prompts.loader import PromptLoader, get_prompt_loader
 from app.routers.estimations import get_llm_gateway
+from app.schemas.session import ProjectMetadata
 from app.services.llm_gateway import LLMGateway
 from tests.conftest import FAKE_GEMINI_KEY, FAKE_KEY, FakeLiteLLM, make_model_response
 
@@ -68,7 +72,14 @@ def test_openapi_and_docs(use_settings: Callable[[Callable[[], Settings]], None]
     assert schema["info"]["title"] == "Estimador CAG"
     assert schema["info"]["version"] == __version__
     assert schema["info"]["description"]
-    assert set(schema["paths"]) == {"/api/v1/estimate", "/api/v1/estimate/stream", "/health"}
+    assert set(schema["paths"]) == {
+        "/api/v1/estimate",
+        "/api/v1/estimate/stream",
+        "/api/v1/sessions",
+        "/api/v1/sessions/{session_id}",
+        "/api/v1/sessions/{session_id}/estimate",
+        "/health",
+    }
     operation = schema["paths"]["/api/v1/estimate"]["post"]
     assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "EstimationRequest"
@@ -76,6 +87,82 @@ def test_openapi_and_docs(use_settings: Callable[[Callable[[], Settings]], None]
     assert {"200", "422", "502", "503", "504"} <= set(operation["responses"])
     response_schema = schema["components"]["schemas"]["EstimationResponse"]
     assert {"fallback_used", "cache_hit"} <= set(response_schema["properties"])
+
+
+def referenced(schema: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
+    """Componente al que apunta la referencia `$ref` de un nodo del esquema OpenAPI."""
+    component: dict[str, Any] = schema["components"]["schemas"][node["$ref"].rsplit("/", 1)[-1]]
+    return component
+
+
+def json_model(response: dict[str, Any]) -> str:
+    """Nombre del modelo JSON de una respuesta documentada."""
+    reference: str = response["content"]["application/json"]["schema"]["$ref"]
+    return reference.rsplit("/", 1)[-1]
+
+
+def test_openapi_documents_the_session_endpoints(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY))
+
+    with TestClient(app) as client:
+        schema = client.get("/openapi.json").json()
+
+    paths = schema["paths"]
+    create = paths["/api/v1/sessions"]["post"]
+    read = paths["/api/v1/sessions/{session_id}"]["get"]
+    turn = paths["/api/v1/sessions/{session_id}/estimate"]["post"]
+    # Creación: sin cuerpo, 201 con el estado.
+    assert "requestBody" not in create
+    assert json_model(create["responses"]["201"]) == "SessionStateResponse"
+    # Estado: el identificador es un UUID de la ruta; 404 con el error de sesión.
+    assert [(p["name"], p["in"], p["schema"]["format"]) for p in read["parameters"]] == [
+        ("session_id", "path", "uuid")
+    ]
+    assert json_model(read["responses"]["200"]) == "SessionStateResponse"
+    assert json_model(read["responses"]["404"]) == "SessionErrorResponse"
+    # Turno: formulario multipart con sus cuatro campos y los valores de cada parámetro.
+    assert list(turn["requestBody"]["content"]) == ["multipart/form-data"]
+    form = referenced(schema, turn["requestBody"]["content"]["multipart/form-data"]["schema"])
+    fields = {"transcript", "project_type", "detail_level", "output_format"}
+    assert set(form["properties"]) == set(form["required"]) == fields
+    assert form["properties"]["transcript"]["type"] == "string"
+    assert all(form["properties"][name]["description"] for name in fields)
+    allowed = {
+        name: referenced(schema, form["properties"][name])["enum"]
+        for name in ("project_type", "detail_level", "output_format")
+    }
+    assert allowed == {
+        "project_type": ["mobile_app", "web_saas", "internal_tool", "data_pipeline"],
+        "detail_level": ["summary", "medium", "detailed"],
+        "output_format": ["phases_table", "line_items", "narrative"],
+    }
+    # La versión del prompt no se elige por petición: el único parámetro es el de la ruta.
+    assert [p["name"] for p in turn["parameters"]] == ["session_id"]
+    assert {"200", "400", "404", "409", "422", "502", "503", "504"} <= set(turn["responses"])
+    assert json_model(turn["responses"]["200"]) == "SessionEstimationResponse"
+    assert json_model(turn["responses"]["404"]) == "SessionErrorResponse"
+    assert json_model(turn["responses"]["409"]) == "SessionErrorResponse"
+    assert turn["responses"]["400"]["description"]
+    components = schema["components"]["schemas"]
+    assert components["SessionErrorDetail"]["properties"]["error_type"]["enum"] == [
+        "session_not_found",
+        "session_busy",
+    ]
+    turn_response = set(components["SessionEstimationResponse"]["properties"])
+    assert set(components["EstimationResponse"]["properties"]) < turn_response
+    assert {"session_id", "turn", "project_metadata", "memory_updated"} <= turn_response
+    assert set(components["SessionStateResponse"]["properties"]) == {
+        "session_id",
+        "turn_count",
+        "history_turns",
+        "max_turns",
+        "project_metadata",
+    }
+    # Los errores de sesión no aparecen en los endpoints sin sesión.
+    assert {"404", "409"}.isdisjoint(paths["/api/v1/estimate"]["post"]["responses"])
+    assert "sesiones" in schema["info"]["description"]
 
 
 def test_startup_fails_without_api_key(
@@ -160,6 +247,114 @@ def test_startup_fails_with_unknown_prompt_version(
     assert "ESTIMATION_PROMPT_VERSION" in message
     assert "v99" in message
     assert "v3" in message
+
+
+def test_startup_fails_when_the_session_prompt_version_has_no_memory(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    # La v3 existe, pero sus plantillas no usan la memoria: las sesiones no la tendrían.
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY, SESSION_PROMPT_VERSION="v3"))
+
+    with pytest.raises(RuntimeError) as exc_info, TestClient(app):
+        pass
+
+    message = str(exc_info.value)
+    assert "SESSION_PROMPT_VERSION" in message
+    assert "v3" in message
+    assert "project_metadata" in message
+
+
+def test_startup_fails_with_unknown_session_prompt_version(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY, SESSION_PROMPT_VERSION="v99"))
+
+    with pytest.raises(RuntimeError) as exc_info, TestClient(app):
+        pass
+
+    message = str(exc_info.value)
+    assert "SESSION_PROMPT_VERSION" in message
+    assert "v99" in message
+    # Nombra las versiones disponibles.
+    assert "v3, v4" in message
+
+
+def write_templates(root: Path, use_case: str, version: str, system: str) -> None:
+    folder = root / use_case / version
+    folder.mkdir(parents=True)
+    (folder / "system.j2").write_text(system, encoding="utf-8")
+    (folder / "user.j2").write_text("{{ transcription }}", encoding="utf-8")
+    (folder / "examples.j2").write_text("", encoding="utf-8")
+
+
+def test_startup_accepts_any_session_version_whose_templates_use_the_memory(
+    use_settings: Callable[[Callable[[], Settings]], None], tmp_path: Path
+) -> None:
+    write_templates(tmp_path, "estimation", "v3", "Sistema sin memoria.")
+    write_templates(tmp_path, "estimation", "v7", "{% if project_metadata %}Memoria.{% endif %}")
+    write_templates(tmp_path, "project_memory", "v1", "Extrae los hechos.")
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY, SESSION_PROMPT_VERSION="v7"))
+    app.dependency_overrides[get_prompt_loader] = lambda: PromptLoader(tmp_path)
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+
+
+def test_startup_fails_without_the_memory_extraction_templates(
+    use_settings: Callable[[Callable[[], Settings]], None], tmp_path: Path
+) -> None:
+    write_templates(tmp_path, "estimation", "v3", "Sistema sin memoria.")
+    write_templates(tmp_path, "estimation", "v4", "{% if project_metadata %}Memoria.{% endif %}")
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY))
+    app.dependency_overrides[get_prompt_loader] = lambda: PromptLoader(tmp_path)
+
+    with pytest.raises(RuntimeError) as exc_info, TestClient(app):
+        pass
+
+    message = str(exc_info.value)
+    assert "project_memory" in message
+    assert "v1" in message
+
+
+def test_startup_creates_the_session_store_from_the_configuration(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    use_settings(
+        lambda: make_settings(
+            ANTHROPIC_API_KEY=FAKE_KEY,
+            SESSION_MAX_SESSIONS="7",
+            SESSION_TTL_S="120",
+            SESSION_MAX_TURNS="3",
+            SESSION_MAX_HISTORY_CHARS="40",
+        )
+    )
+
+    with TestClient(app):
+        store = app.state.session_store
+        session = store.create()
+        for _ in range(2):
+            session.commit_turn(
+                user_message="m" * 15, estimation="e" * 15, project_metadata=ProjectMetadata()
+            )
+        state = session.state()
+
+    assert (store.max_sessions, store.ttl_s) == (7, 120)
+    assert state.max_turns == 3
+    # Con un presupuesto de 40 caracteres, de dos turnos de 30 solo se conserva el último.
+    assert (state.turn_count, state.history_turns) == (2, 1)
+
+
+def test_each_startup_begins_without_sessions(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY))
+
+    with TestClient(app) as client:
+        session_id = client.post("/api/v1/sessions").json()["session_id"]
+        assert client.get(f"/api/v1/sessions/{session_id}").status_code == 200
+    # Las sesiones viven en la memoria del proceso: un arranque nuevo no las conserva.
+    with TestClient(app) as client:
+        assert client.get(f"/api/v1/sessions/{session_id}").status_code == 404
 
 
 def test_startup_error_does_not_reveal_secrets(

@@ -31,7 +31,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── schemas/           # Contratos HTTP (petición y respuesta)
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Plantillas Jinja2 versionadas (<caso>/vN/*.j2) y su loader
-│   ├── services/          # Lógica; llm_gateway.py (LiteLLM con fallback) y llm_service.py (SDK)
+│   ├── services/          # Lógica: pasarela LiteLLM con fallback, caché, sesiones, memoria del proyecto y cliente del SDK
 │   └── ui/                # Cliente HTTP (httpx, SSE) de la interfaz contra el servicio
 ├── streamlit_app.py       # Interfaz del estimador (Streamlit): formulario sobre la API
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
@@ -47,7 +47,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn (con Server-Sent Events), Streamlit, httpx (cliente de la interfaz), LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Jinja2 3.1 (plantillas de prompts), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn (con Server-Sent Events y formularios multipart con python-multipart), Streamlit, httpx (cliente de la interfaz), LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Jinja2 3.1 (plantillas de prompts), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -125,6 +125,119 @@ curl -N -X POST http://127.0.0.1:8000/api/v1/estimate/stream \
   -d '{"transcription": "Cliente: necesitamos una landing para captar alumnos conectada a HubSpot y un blog para publicar noticias dos veces al mes.", "project_type": "web_saas", "detail_level": "medium", "output_format": "line_items"}'
 ```
 
+### Sesiones de estimación
+
+Una sesión es una conversación sobre un mismo proyecto. El primer mensaje es la transcripción de la reunión; los siguientes la matizan o la corrigen («ya no usamos HubSpot», «seremos cuatro personas») y cada respuesta es la estimación completa y actualizada. Los endpoints sin sesión no cambian.
+
+| Endpoint | Respuesta |
+|---|---|
+| `POST /api/v1/sessions` | 201 `{session_id, turn_count, history_turns, max_turns, project_metadata}`; no lleva cuerpo ni llama al modelo |
+| `GET /api/v1/sessions/{session_id}` | El mismo estado: contadores y memoria del proyecto, nunca el texto de la conversación |
+| `POST /api/v1/sessions/{session_id}/estimate` | La respuesta de `POST /api/v1/estimate` más `{session_id, turn, project_metadata, memory_updated}` |
+
+El turno es un formulario `multipart/form-data` (y no JSON, para poder admitir ficheros adjuntos) con cuatro campos obligatorios: `transcript`, que es el mensaje, y los tres parámetros de `POST /api/v1/estimate`, que viajan en cada turno y pueden cambiar de uno a otro.
+
+```bash
+# 1. Crea la sesión y guarda su identificador (no llama al modelo)
+SESSION_ID=$(curl -s -X POST http://127.0.0.1:8000/api/v1/sessions | sed -E 's/.*"session_id": *"([^"]+)".*/\1/')
+
+# 2. Primer turno: la transcripción (50 caracteres como mínimo)
+curl -s -X POST "http://127.0.0.1:8000/api/v1/sessions/$SESSION_ID/estimate" \
+  --form-string "transcript=Cliente: necesitamos una landing para captar alumnos conectada a HubSpot y un blog para publicar noticias dos veces al mes. El proyecto se llama Atlas." \
+  --form-string "project_type=web_saas" \
+  --form-string "detail_level=medium" \
+  --form-string "output_format=line_items"
+
+# 3. Segundo turno: una rectificación corta, con otro nivel de detalle
+curl -s -X POST "http://127.0.0.1:8000/api/v1/sessions/$SESSION_ID/estimate" \
+  --form-string "transcript=Ya no usamos HubSpot: los contactos se guardarán en una hoja de cálculo." \
+  --form-string "project_type=web_saas" \
+  --form-string "detail_level=summary" \
+  --form-string "output_format=line_items"
+
+# 4. Estado de la sesión: contadores y memoria del proyecto
+curl -s "http://127.0.0.1:8000/api/v1/sessions/$SESSION_ID"
+```
+
+`--form-string` envía el valor literal; con `-F`, un texto que empiece por `@` o `<` se leería de un fichero. En Windows con Git Bash, curl envía el texto escrito en la orden con la página de códigos del sistema y no en UTF-8: las letras acentuadas llegan bien, pero caracteres como `€` o `—` se pierden. Para esos textos, envía el mensaje desde un fichero UTF-8 con `-F "transcript=<mensaje.txt"` o usa `/docs`.
+
+Tras esos dos turnos, el estado es este (salida real; los textos los redacta el modelo y pueden variar). La rectificación ha sacado HubSpot de las tecnologías, lo ha dejado entre las opciones descartadas y ha actualizado el alcance:
+
+```json
+{
+  "session_id": "ee96b0da-…",
+  "turn_count": 2,
+  "history_turns": 2,
+  "max_turns": 6,
+  "project_metadata": {
+    "project_name": "Atlas",
+    "assumed_team_size": null,
+    "mentioned_technologies": ["Hoja de cálculo"],
+    "agreed_scope": "Landing para captar alumnos con los contactos guardados en una hoja de cálculo y blog para publicar noticias dos veces al mes.",
+    "explicit_constraints": ["Publicar noticias en el blog dos veces al mes"],
+    "rejected_options": ["HubSpot"]
+  }
+}
+```
+
+**Ventana deslizante.** Cada consulta de estimación lleva el system prompt, los turnos que conserva la sesión y el mensaje nuevo. Se conservan turnos completos (mensaje y estimación), nunca una respuesta sin su pregunta, con dos límites:
+
+- `SESSION_MAX_TURNS` (6): al guardar el séptimo turno se descarta el primero. Una consulta lleva como máximo 13 mensajes: 6 pares y el mensaje nuevo.
+- `SESSION_MAX_HISTORY_CHARS` (100.000 caracteres, unos 46.000 tokens): si los turnos conservados lo superan, se descartan los más antiguos aunque no se haya llegado al máximo de turnos. El más reciente se conserva siempre.
+
+El system prompt no forma parte del historial: se genera en cada turno con la memoria vigente, así que la ventana no puede descartarlo. El presupuesto de caracteres lo fija el precio, no la ventana de contexto: `claude-haiku-5-5` cobra 5 veces más toda la petición cuando el prompt supera los 100.000 tokens. Con los valores por defecto, el peor caso (historial lleno, mensaje de 60.000 caracteres y memoria llena) ronda los 81.000 tokens; quien suba `SESSION_MAX_HISTORY_CHARS` o `ESTIMATION_MAX_TRANSCRIPTION_CHARS` debe rehacer esa cuenta.
+
+**Memoria del proyecto.** `project_metadata` guarda los hechos que el usuario fija en la conversación. Se inserta en el system prompt de cada turno dentro de `<project_metadata>`, así que sobrevive a la ventana:
+
+| Campo | Contenido |
+|---|---|
+| `project_name` | El nombre que da el usuario o, si no da ninguno, el del título de la estimación |
+| `assumed_team_size` | Personas del equipo que indica el usuario |
+| `mentioned_technologies` | Tecnologías que el usuario dice que se usarán |
+| `agreed_scope` | Alcance acordado, en una o dos frases |
+| `explicit_constraints` | Restricciones explícitas: plazo, presupuesto, normativa |
+| `rejected_options` | Opciones y tecnologías que el usuario ha descartado |
+
+Se actualiza después de cada estimación, en dos pasos:
+
+1. **Extracción con el LLM.** Una segunda consulta, con salida estructurada (JSON con esquema estricto) y esfuerzo `low`, recibe la memoria vigente y el mensaje del usuario, nunca la estimación, y devuelve solo los cambios: valores nuevos, altas y bajas. Como no devuelve la memoria entera, no puede borrar un hecho por omitirlo.
+2. **Fusión con código.** Una función pura valida esos cambios y los aplica: deja cada texto en una línea, sin `<`, `>` ni caracteres de control y con longitud máxima; no duplica elementos; mueve a `rejected_options` lo que el usuario retira y limita el tamaño de cada lista.
+
+De la estimación solo se toma el nombre del título (`## Estimación: <nombre>`), y solo si el usuario no ha dado uno: un supuesto del modelo que entrara en la memoria volvería a él en el turno siguiente como hecho acordado.
+
+Si la extracción falla (error del proveedor, salida cortada o JSON inválido), el turno se responde igual: la memoria queda como estaba, `memory_updated` es `false` y se registra el aviso `session_memory_extraction_failed`.
+
+**Por qué un extractor LLM y no una heurística.** El ejercicio admite las dos vías. Unas expresiones regulares sobre el mensaje son gratis y deterministas, pero no entienden «seremos tres» ni «ya no usamos Rails», y la memoria existe justo para eso: recordar lo que el usuario fija y olvidar lo que rectifica. El extractor entiende el lenguaje natural a cambio de una segunda consulta por turno. Para que eso no deje al modelo escribir libremente en un texto que vuelve al system prompt, el modelo solo propone cambios y el código decide: valida el JSON con Pydantic, sanea, aplica los límites y resuelve las rectificaciones. Lo determinista se queda en código: la fusión y el nombre del título.
+
+**Coste.** Un turno son dos consultas al modelo, una detrás de otra. `usage`, `latency_ms`, `cost_usd` y `cache_hit` de la respuesta son los de la estimación; los de la extracción solo aparecen en los registros (`session_memory_extracted`). En la prueba real de esta sección, cada estimación costó unos 0,001 USD y tardó unos 6 s, y cada extracción, unos 0,0005 USD y 1,5 s. Una conversación repetida se sirve entera desde la caché, sin coste.
+
+**Por qué en la memoria del proceso.** Las sesiones se guardan en un diccionario del proceso (`InMemorySessionStore`): es lo que pide el ejercicio en esta fase, una sesión es una conversación de minutos y no guarda nada que deba sobrevivir al proceso. A cambio:
+
+- se pierden al reiniciar el servicio (con `--reload`, en cada recarga) y el cliente recibe un 404;
+- no se comparten entre procesos: el servicio debe ejecutarse con un solo worker de uvicorn, sin `--workers`;
+- caducan tras `SESSION_TTL_S` (1 h) sin actividad y hay un máximo de `SESSION_MAX_SESSIONS` (100): al crear una más se descarta la de actividad más antigua.
+
+El almacenamiento queda aislado tras el protocolo `SessionStore`, con un único punto de guardado por turno: pasar a un almacén compartido como Redis cambia ese módulo y el candado de turno, no el resto.
+
+**Errores de un turno**, en el orden en que se comprueban:
+
+| Código | Cuándo | Cuerpo |
+|---|---|---|
+| 400 | El formulario no se puede leer o un campo supera 1 MiB | `{"detail": "…"}`, del framework |
+| 404 | La sesión no existe o ha caducado (también en `GET`) | `{"detail": {"error_type": "session_not_found", "message"}}` |
+| 422 | Falta un campo, un parámetro no está en su lista o el mensaje está fuera de límites: mínimo 50 caracteres en el primer turno y 1 en los siguientes, máximo `ESTIMATION_MAX_TRANSCRIPTION_CHARS` en todos | El de validación de FastAPI, sin el texto del mensaje |
+| 409 | La sesión ya tiene un turno en curso; el segundo no se encola | `{"detail": {"error_type": "session_busy", "message"}}` |
+
+Un identificador que no es un UUID da 422. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504). Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
+
+**Privacidad.**
+
+- No hay autenticación: el `session_id` (UUID v4) es la única credencial de la sesión. Quien lo conoce puede leer la memoria y continuar la conversación.
+- Los registros solo muestran sus 8 primeros caracteres, también en la línea de acceso de uvicorn, y nunca el contenido de la conversación ni de la memoria.
+- La conversación vive en la memoria del proceso hasta que la sesión caduca. `GET` devuelve la memoria, pero ningún endpoint devuelve el texto de los mensajes ni de las estimaciones anteriores.
+- Cada turno envía al proveedor el historial conservado y la memoria; con fallback, también a Google.
+- La caché de respuestas sigue activa para las dos consultas. Su clave incluye el system prompt (con la memoria) y todos los mensajes, así que solo acierta cuando se repite exactamente la misma conversación.
+
 ### Plantillas de prompts
 
 Los prompts se componen con plantillas [Jinja2](https://jinja.palletsprojects.com/) versionadas en `app/prompts/<caso>/vN/`, con tres ficheros por versión (`system.j2`, `user.j2` y `examples.j2`, que el system incluye):
@@ -151,13 +264,13 @@ La memoria y los mensajes posteriores se presentan al modelo como datos del proy
 
 `project_memory/v1` tiene un system prompt que no depende de la petición (tarea, campos con sus límites, reglas y cuatro ejemplos, entre ellos una rectificación) y un mensaje de usuario con la memoria vigente en JSON y el mensaje del usuario dentro de `<transcripcion>`.
 
-`app/prompts/loader.py` las renderiza con `StrictUndefined` (una variable que falta es un error, no un texto vacío). Solo acepta versiones con forma `vN` que existan como carpeta con los tres ficheros, lo que impide el path traversal. La versión de los endpoints sin sesión es `ESTIMATION_PROMPT_VERSION` (`v3`), que se valida al arrancar; `?prompt_version=vN` permite comparar versiones por petición, también la `v4`, que sin memoria no incluye su bloque. Para crear una versión nueva, copia la carpeta a `vN+1`, edítala y pruébala con `?prompt_version` antes de cambiar el valor por defecto; una versión entregada no se edita.
+`app/prompts/loader.py` las renderiza con `StrictUndefined` (una variable que falta es un error, no un texto vacío). Solo acepta versiones con forma `vN` que existan como carpeta con los tres ficheros, lo que impide el path traversal. La versión de los endpoints sin sesión es `ESTIMATION_PROMPT_VERSION` (`v3`), que se valida al arrancar; `?prompt_version=vN` permite comparar versiones por petición, también la `v4`, que sin memoria no incluye su bloque. La versión de las sesiones es `SESSION_PROMPT_VERSION` (`v4`): también se valida al arrancar, donde además se exige que su system prompt use la memoria del proyecto (con `v3` el servicio no arranca), y no se elige por petición, así que los endpoints de sesión ignoran `?prompt_version`. Para crear una versión nueva, copia la carpeta a `vN+1`, edítala y pruébala con `?prompt_version` antes de cambiar el valor por defecto; una versión entregada no se edita.
 
 Cada render registra el evento `prompt_rendered` con el caso de uso, la versión y el SHA-256 del system prompt, nunca su contenido. En los turnos de una sesión, la huella se calcula sobre el system prompt sin la memoria: identifica la versión, la configuración y los parámetros del turno, y no deriva de datos del usuario, así que no sirve para comprobar conjeturas sobre lo que la memoria contiene.
 
 ### Proveedores y fallback
 
-Los dos endpoints de estimación llaman al LLM a través de una pasarela (`app/services/llm_gateway.py`) que usa [LiteLLM](https://docs.litellm.ai/) como interfaz común para Anthropic y Google Gemini.
+Los endpoints de estimación, con sesión y sin ella, llaman al LLM a través de una pasarela (`app/services/llm_gateway.py`) que usa [LiteLLM](https://docs.litellm.ai/) como interfaz común para Anthropic y Google Gemini.
 
 La cadena de modelos se configura en `.env`:
 - **Principal:** `LLM_PROVIDER` + `LLM_MODEL`, por defecto `anthropic` / `claude-haiku-5-5`.
@@ -183,7 +296,7 @@ El fallback no se delega en el `Router` de LiteLLM porque este cambia de proveed
 - El streaming no admite esquema.
 
 **Privacidad y coste:**
-- Con fallback, la transcripción se envía también al proveedor de respaldo (Google).
+- Con fallback, la transcripción se envía también al proveedor de respaldo (Google); en una sesión, también el historial conservado y la memoria del proyecto.
 - Gemini 3.5 Flash-Lite cuesta 0,30 / 2,50 USD por millón de tokens de entrada / salida (Haiku 5.5: 0,10 / 0,50), unos 0,006 USD por estimación.
 
 ### Caché de respuestas
@@ -219,15 +332,21 @@ Los registros son eventos estructurados ([structlog](https://www.structlog.org/)
 
 **Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. La interfaz de Streamlit envía uno nuevo con cada estimación y lo muestra en la barra lateral.
 
+**Identificador de sesión:** en los endpoints de sesión, todos los eventos de la petición llevan además el campo `session`, con los 8 primeros caracteres del identificador. El identificador completo es la credencial de la sesión y no se registra nunca: cualquier ruta `/sessions/<id>` que aparezca en un registro, como la línea de acceso de uvicorn, se recorta a esos 8 caracteres.
+
 | Evento | Cuándo | Campos principales |
 |---|---|---|
 | `llm_call_started` | Antes de cada intento contra un proveedor | `provider`, `model`, `attempt` |
 | `llm_call_completed` | Respuesta recibida | `provider`, `model`, `attempt`, `latency_ms`, `input_tokens`, `output_tokens`, `cost_usd`, `finish_reason`, `fallback_used`, `streaming` |
 | `llm_call_failed` (WARNING) | Intento fallido | `provider`, `model`, `attempt`, `error_type`, `status_code`, `action` (`retry`, `rotate` o `propagate`) |
 | `llm_cache_hit` / `llm_cache_store` / `llm_cache_unavailable` | Caché de respuestas | `key` (8 caracteres), `backend`, `provider`, `model` |
-| `prompt_rendered` | Plantillas del endpoint renderizadas | `template`, `prompt_version`, `system_sha256` |
-| `estimation_completed` / `estimation_failed` | Fin de una estimación | métricas de la respuesta, `cache_hit`, `prompt_version` o `error_type`, y `streaming` |
+| `prompt_rendered` | Plantillas renderizadas: estimación o extracción de la memoria | `template`, `prompt_version`, `system_sha256` |
+| `estimation_completed` / `estimation_failed` | Fin de una estimación, con sesión o sin ella | métricas de la respuesta, `cache_hit`, `prompt_version` o `error_type`, y `streaming` |
 | `estimation_cancelled` | El cliente cortó el stream antes del final | `prompt_version` |
+| `session_created` | Sesión creada | `session`, `active_sessions` |
+| `session_memory_extracted` | Extracción de la memoria obtenida y válida | métricas de esa consulta (`provider`, `model`, tokens, `latency_ms`, `cost_usd`, `cache_hit`) y `prompt_version` |
+| `session_memory_extraction_failed` (WARNING) | La extracción falla; el turno continúa | `reason` (`provider_error`, `truncated` o `invalid_output`) y `error_type` o las métricas |
+| `session_turn_completed` | Turno guardado en la sesión | `turn`, `history_turns`, `history_chars`, `memory_updated`, `changed_fields` (nombres de los campos, nunca sus valores) |
 
 Ejemplo: seguir una petición de principio a fin.
 
@@ -239,7 +358,7 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/estimate -H "X-Request-ID: demo-1" 
 jq -c 'select(.request_id == "demo-1") | {event, provider, model, latency_ms, cost_usd, cache_hit}' app.log
 ```
 
-**Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas ni claves. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `prompt`, `system` o `estimation` se sustituye por `[REDACTED]`.
+**Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas, la memoria del proyecto ni claves. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `transcript`, `prompt`, `system`, `estimation`, `history`, `project_metadata` o `session_id` se sustituye por `[REDACTED]`.
 
 ### Interfaz de estimación (Streamlit)
 

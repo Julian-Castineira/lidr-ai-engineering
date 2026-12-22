@@ -115,7 +115,20 @@ def test_configuring_twice_does_not_duplicate_output() -> None:
 
 
 @pytest.mark.parametrize(
-    "key", ["api_key", "messages", "content", "transcription", "prompt", "system", "estimation"]
+    "key",
+    [
+        "api_key",
+        "messages",
+        "content",
+        "transcription",
+        "prompt",
+        "system",
+        "estimation",
+        "transcript",
+        "history",
+        "project_metadata",
+        "session_id",
+    ],
 )
 def test_sensitive_fields_are_redacted(key: str) -> None:
     stream = configured(APP_ENV="production")
@@ -125,3 +138,92 @@ def test_sensitive_fields_are_redacted(key: str) -> None:
     (event,) = json_lines(stream)
     assert event[key] == "[REDACTED]"
     assert "Ana Pérez" not in stream.getvalue()
+
+
+SESSION_ID = "3f2a9c1e-5b7d-4e8a-9c1f-2d3e4f5a6b7c"
+OTHER_SESSION_ID = "0a1b2c3d-1111-4222-8333-444455556666"
+
+
+@pytest.mark.parametrize("log_format", ["json", "console"])
+def test_uvicorn_access_line_shows_an_abbreviated_session(log_format: str) -> None:
+    stream = configured(APP_ENV="production", LOG_FORMAT=log_format)
+
+    # El formato y los argumentos con los que uvicorn registra cada acceso.
+    logging.getLogger("uvicorn.access").info(
+        '%s - "%s %s HTTP/%s" %d',
+        "127.0.0.1:50432",
+        "POST",
+        f"/api/v1/sessions/{SESSION_ID}/estimate",
+        "1.1",
+        200,
+    )
+
+    output = stream.getvalue()
+    assert "POST /api/v1/sessions/3f2a9c1e/estimate HTTP/1.1" in output
+    assert SESSION_ID not in output
+    assert "5b7d" not in output
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"/api/v1/sessions/{SESSION_ID}", "/api/v1/sessions/3f2a9c1e"),
+        (
+            f"/api/v1/sessions/{SESSION_ID}/estimate?debug=1",
+            "/api/v1/sessions/3f2a9c1e/estimate?debug=1",
+        ),
+        (f"/api/v1/sessions/{SESSION_ID}?debug=1", "/api/v1/sessions/3f2a9c1e?debug=1"),
+        (
+            f"GET /sessions/{SESSION_ID} y POST /sessions/{OTHER_SESSION_ID}/estimate",
+            "GET /sessions/3f2a9c1e y POST /sessions/0a1b2c3d/estimate",
+        ),
+        # Un UUID sin guiones también es un identificador válido en la ruta.
+        (
+            f"/api/v1/sessions/{SESSION_ID.replace('-', '')}/estimate",
+            "/api/v1/sessions/3f2a9c1e/estimate",
+        ),
+        ("/api/v1/sessions/3f2a9c1e/estimate", "/api/v1/sessions/3f2a9c1e/estimate"),
+        ("/api/v1/sessions", "/api/v1/sessions"),
+        ("/api/v1/estimate", "/api/v1/estimate"),
+    ],
+    ids=[
+        "estado",
+        "turno_con_query",
+        "estado_con_query",
+        "dos_rutas",
+        "uuid_sin_guiones",
+        "ya_abreviado",
+        "coleccion",
+        "otra_ruta",
+    ],
+)
+def test_session_paths_are_abbreviated_in_any_text_field(text: str, expected: str) -> None:
+    stream = configured(APP_ENV="production")
+
+    structlog.get_logger("app.test").info("evento", path=text, status=200)
+
+    (event,) = json_lines(stream)
+    assert event["path"] == expected
+    assert event["status"] == 200
+
+
+def test_session_path_in_the_event_text_is_abbreviated() -> None:
+    stream = configured(APP_ENV="production")
+
+    logging.getLogger("tercero.cliente").warning("fallo al llamar a /sessions/%s", SESSION_ID)
+
+    (event,) = json_lines(stream)
+    assert event["event"] == "fallo al llamar a /sessions/3f2a9c1e"
+
+
+def test_session_path_in_a_traceback_is_abbreviated() -> None:
+    stream = configured(APP_ENV="production")
+
+    try:
+        raise RuntimeError(f"fallo en /api/v1/sessions/{SESSION_ID}/estimate")
+    except RuntimeError:
+        structlog.get_logger("app.test").exception("error_inesperado")
+
+    output = stream.getvalue()
+    assert "/api/v1/sessions/3f2a9c1e/estimate" in output
+    assert SESSION_ID not in output

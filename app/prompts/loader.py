@@ -50,6 +50,9 @@ ESTIMATION_USE_CASE = "estimation"
 PROJECT_MEMORY_USE_CASE = "project_memory"
 PROJECT_MEMORY_PROMPT_VERSION = "v1"
 TRANSCRIPTION_TAG = "transcripcion"
+# Variable con la que las plantillas de estimación reciben la memoria del proyecto. Una
+# versión cuyo system prompt no la usa no sirve para las sesiones.
+PROJECT_METADATA_VARIABLE = "project_metadata"
 
 # Límites que el prompt de extracción indica al modelo: los mismos que aplica la fusión.
 _MEMORY_LIMITS = {
@@ -231,7 +234,7 @@ def render_session_prompt(
         ESTIMATION_USE_CASE,
         version or settings.session_prompt_version,
         context,
-        fingerprint_context={**context, "project_metadata": None},
+        fingerprint_context={**context, PROJECT_METADATA_VARIABLE: None},
     )
 
 
@@ -286,6 +289,6 @@ def _estimation_context(
         "transcription": neutralize_closing_tag(text),
         "rates": [{"role": role, "amount": format_eur(rate)} for role, rate in rates.items()],
         "examples": [example_view(example, rates) for example in load_examples(rates)],
-        "project_metadata": memory,
+        PROJECT_METADATA_VARIABLE: memory,
         "follow_up": follow_up,
     }

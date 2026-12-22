@@ -1,4 +1,5 @@
-"""Salida real del registro en una estimación completa: JSON, correlación y sin contenido."""
+"""Salida real del registro en una estimación y en un turno de sesión: JSON, correlación y sin
+contenido."""
 
 import json
 from collections.abc import Iterator
@@ -22,6 +23,21 @@ TRANSCRIPTION = (
     "Contacto: Ana Pérez, ana@ejemplo.test."
 )
 ESTIMATION = "## Estimación: Landing secreta\n\n| Tarea | Rol | Horas | Coste (EUR) |"
+PRIMARY = "anthropic/claude-haiku-5-5"
+# Lo que devuelve la extracción de la memoria: el nombre del proyecto que da el usuario.
+MEMORY_UPDATE = json.dumps(
+    {
+        "project_name": "Atlas",
+        "assumed_team_size": None,
+        "agreed_scope": None,
+        "technologies_added": [],
+        "technologies_removed": [],
+        "constraints_added": [],
+        "constraints_removed": [],
+        "options_rejected": [],
+    }
+)
+UNKNOWN_SESSION = "3f2a9c1e-5b7d-4e8a-9c1f-2d3e4f5a6b7c"
 
 
 @pytest.fixture
@@ -65,4 +81,76 @@ def test_estimation_logs_are_json_correlated_and_without_content(
     assert names[-1] == "estimation_completed"
     assert all("timestamp" in event and "level" in event for event in events)
     for secret in ("Ana Pérez", "ana@ejemplo.test", "Landing secreta", FAKE_KEY):
+        assert secret not in output
+
+
+def test_session_logs_carry_an_abbreviated_session_and_no_content(
+    json_debug_app: FakeLiteLLM, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Un turno (estimación y extracción) y, después, una estimación sin sesión.
+    json_debug_app.script[PRIMARY] = [
+        make_model_response(ESTIMATION),
+        make_model_response(MEMORY_UPDATE),
+        make_model_response(ESTIMATION),
+    ]
+    form = {"transcript": TRANSCRIPTION, **ESTIMATION_PARAMS}
+
+    with TestClient(app) as client:
+        session_id = client.post("/api/v1/sessions", headers={"X-Request-ID": "e2e-create"}).json()[
+            "session_id"
+        ]
+        turn = client.post(
+            f"/api/v1/sessions/{session_id}/estimate",
+            files={name: (None, value) for name, value in form.items()},
+            headers={"X-Request-ID": "e2e-turn"},
+        )
+        missing = client.get(
+            f"/api/v1/sessions/{UNKNOWN_SESSION}", headers={"X-Request-ID": "e2e-missing"}
+        )
+        plain = client.post(
+            "/api/v1/estimate",
+            json={"transcription": TRANSCRIPTION, **ESTIMATION_PARAMS},
+            headers={"X-Request-ID": "e2e-plain"},
+        )
+
+    assert (turn.status_code, missing.status_code, plain.status_code) == (200, 404, 200)
+    assert turn.json()["project_metadata"]["project_name"] == "Atlas"
+    output = capsys.readouterr().err
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+
+    def of_request(request_id: str) -> list[dict[str, object]]:
+        return [event for event in events if event.get("request_id") == request_id]
+
+    # Crear la sesión: un evento con las sesiones activas y el identificador abreviado.
+    (created,) = of_request("e2e-create")
+    assert (created["event"], created["active_sessions"]) == ("session_created", 1)
+    assert created["session"] == session_id[:8]
+    # Todos los eventos del turno llevan `session`, también los emitidos desde un hilo.
+    turn_events = of_request("e2e-turn")
+    names = [event["event"] for event in turn_events]
+    assert names[0] == "prompt_rendered"
+    assert names[-1] == "session_turn_completed"
+    assert {
+        "llm_call_started",
+        "llm_call_completed",
+        "llm_cache_store",
+        "estimation_completed",
+        "session_memory_extracted",
+    } <= set(names)
+    assert {event["session"] for event in turn_events} == {session_id[:8]}
+    assert len(session_id[:8]) == 8
+    # Una petición posterior sin sesión no hereda el campo.
+    plain_events = of_request("e2e-plain")
+    assert "estimation_completed" in [event["event"] for event in plain_events]
+    assert all("session" not in event for event in plain_events)
+    # Ni el contenido ni los identificadores completos (el de la sesión y el que no existe).
+    for secret in (
+        "Ana Pérez",
+        "ana@ejemplo.test",
+        "Atlas",
+        "Landing secreta",
+        FAKE_KEY,
+        session_id,
+        UNKNOWN_SESSION,
+    ):
         assert secret not in output

@@ -371,7 +371,34 @@ def make_litellm_error(
     return litellm.APIError(status_code=status, **args, response=response)
 
 
-LiteScript = ModelResponse | LiteStream | ClosableLiteStream | list[ModelResponseStream] | Exception
+class HeldCall:
+    """Retiene una llamada asíncrona de `FakeLiteLLM` hasta que el test la libera.
+
+    Se pone en la cola en lugar de la respuesta. `started` avisa de que la llamada ha llegado al
+    LLM simulado y `release()` deja que devuelva `response` (o que la lance, si es una
+    excepción). Sirve para probar qué ocurre mientras una consulta está en curso.
+    """
+
+    def __init__(self, response: ModelResponse | Exception) -> None:
+        self.response = response
+        self.started = asyncio.Event()
+        self._released = asyncio.Event()
+
+    def release(self) -> None:
+        self._released.set()
+
+    async def wait_released(self) -> None:
+        await self._released.wait()
+
+
+LiteScript = (
+    ModelResponse
+    | LiteStream
+    | ClosableLiteStream
+    | list[ModelResponseStream]
+    | Exception
+    | HeldCall
+)
 
 
 @dataclass
@@ -379,8 +406,9 @@ class FakeLiteLLM:
     """Sustituye a `litellm.completion`/`acompletion` y a las esperas de la pasarela.
 
     `script` asigna a cada modelo (`proveedor/modelo`) una cola de respuestas: un
-    `ModelResponse`, chunks (lista o `LiteStream`) para las llamadas en streaming o una
-    excepción, que se lanza al hacer la llamada.
+    `ModelResponse`, chunks (lista o `LiteStream`) para las llamadas en streaming, una
+    excepción, que se lanza al hacer la llamada, o un `HeldCall`, que retiene una llamada
+    asíncrona hasta que el test la libera.
     """
 
     script: dict[str, list[LiteScript]] = field(default_factory=dict)
@@ -397,14 +425,26 @@ class FakeLiteLLM:
             raise response
         return response
 
-    def completion(self, **kwargs: Any) -> Any:
-        response = self._next(kwargs)
+    @staticmethod
+    def _deliver(response: LiteScript, kwargs: dict[str, Any]) -> Any:
+        if isinstance(response, HeldCall):
+            raise AssertionError("FakeLiteLLM: solo una llamada asíncrona puede retenerse")
         if kwargs.get("stream"):
             return iter(response) if not isinstance(response, ModelResponse) else iter([])
         return response
 
+    def completion(self, **kwargs: Any) -> Any:
+        return self._deliver(self._next(kwargs), kwargs)
+
     async def acompletion(self, **kwargs: Any) -> Any:
-        return self.completion(**kwargs)
+        response = self._next(kwargs)
+        if not isinstance(response, HeldCall):
+            return self._deliver(response, kwargs)
+        response.started.set()
+        await response.wait_released()
+        if isinstance(response.response, Exception):
+            raise response.response
+        return response.response
 
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
