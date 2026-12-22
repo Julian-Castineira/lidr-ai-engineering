@@ -155,6 +155,13 @@ La respuesta indica qué proveedor respondió (`provider`) y si hubo fallback (`
 
 El fallback no se delega en el `Router` de LiteLLM porque este cambia de proveedor también ante un error de autenticación, lo que ocultaría una clave mal configurada.
 
+**Salida estructurada (opcional).** La consulta asíncrona de la pasarela admite un esquema de salida: un nombre y un JSON Schema. La usa la extracción de la memoria del proyecto de las sesiones de estimación.
+- Con esquema, pide al proveedor una respuesta JSON conforme a él en modo estricto y la devuelve como texto del resultado, con sus tokens, su latencia y su coste. Sin esquema, la petición al proveedor no cambia.
+- Los reintentos y el fallback son los mismos: el respaldo recibe el mismo esquema. Si el proveedor rechaza el esquema (400), el error se devuelve como `bad_request` y el respaldo no se consulta.
+- Validar el JSON corresponde a quien consulta, que debe mirar el motivo de parada: con `length` el JSON está cortado.
+- El esquema no puede llevar restricciones de longitud ni de rango (`maxLength`, `minimum`, `maxItems`…) y debe declarar `additionalProperties: false`: Anthropic rechaza lo contrario con un 400. Esos límites se aplican en código.
+- El streaming no admite esquema.
+
 **Privacidad y coste:**
 - Con fallback, la transcripción se envía también al proveedor de respaldo (Google).
 - Gemini 3.5 Flash-Lite cuesta 0,30 / 2,50 USD por millón de tokens de entrada / salida (Haiku 5.5: 0,10 / 0,50), unos 0,006 USD por estimación.
@@ -163,7 +170,7 @@ El fallback no se delega en el `Router` de LiteLLM porque este cambia de proveed
 
 Una petición idéntica a otra reciente se sirve desde una caché exact-match, sin llamar al LLM: la respuesta llega en milisegundos, con `cache_hit: true` y `cost_usd: 0`.
 
-**Clave:** un SHA-256 de la cadena de modelos, el system prompt, los mensajes (con los espacios normalizados), `max_tokens` y `effort`. Como el system prompt incluye la versión del prompt, las tarifas y los ejemplos, cambiar cualquiera invalida la caché sin hacer nada más.
+**Clave:** un SHA-256 de la cadena de modelos, el system prompt, los mensajes (con los espacios normalizados), `max_tokens`, `effort` y, si la consulta pide una respuesta JSON, su esquema de salida. Como el system prompt incluye la versión del prompt, las tarifas y los ejemplos, cambiar cualquiera invalida la caché sin hacer nada más. Una consulta sin esquema conserva la clave que tenía antes de admitirlos, así que las entradas ya guardadas siguen sirviendo; la misma consulta con esquema y sin él son dos entradas distintas.
 
 **Qué se guarda:** solo respuestas completas (`finish_reason: stop`) del proveedor principal. No se guardan respuestas truncadas, negativas, errores ni respuestas del respaldo, para no fijar una respuesta dada durante una caída.
 

@@ -8,15 +8,30 @@ from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.services.cache import (
+    KEY_VERSION,
     InMemoryCache,
     RedisCache,
     ResponseCache,
     build_response_cache,
 )
-from app.services.schemas import ChatMessage, QueryError, QueryResult
+from app.services.schemas import ChatMessage, OutputSchema, QueryError, QueryResult
 
 CHAIN = ["anthropic/claude-haiku-5-5", "gemini/gemini-3.5-flash-lite"]
 MESSAGES: list[ChatMessage] = [{"role": "user", "content": "Transcripción de Ana Pérez"}]
+# Claves de dos consultas sin esquema de salida, calculadas con el código anterior a los esquemas
+# (KEY_VERSION 1). Si dejan de coincidir, las entradas ya guardadas en una caché compartida no se
+# volverían a encontrar: o se corrige la clave o se sube KEY_VERSION a propósito.
+GOLDEN_KEY = "a98929b45706926f0911da5162ac47e0aa9db20acf5866b890a4913988d8c4ee"
+GOLDEN_KEY_WITH_PARAMETERS = "c5fd9bf96c301b05b43488c2af1357745e9e6c98c9a6d19228f52b4537091ae9"
+SCHEMA = OutputSchema(
+    name="memory_update",
+    schema={
+        "type": "object",
+        "properties": {"project_name": {"type": "string"}, "team": {"type": "integer"}},
+        "required": ["project_name", "team"],
+        "additionalProperties": False,
+    },
+)
 
 
 class FakeClock:
@@ -170,6 +185,53 @@ def test_key_is_an_opaque_digest() -> None:
     assert len(key) == 64
     assert all(char in "0123456789abcdef" for char in key)
     assert "Ana" not in key
+
+
+def test_key_without_output_schema_does_not_change() -> None:
+    cache = ResponseCache(InMemoryCache(10), ttl_s=60)
+
+    assert KEY_VERSION == 1
+    assert make_key(cache) == GOLDEN_KEY
+    assert make_key(cache, max_tokens=2048, effort="low") == GOLDEN_KEY_WITH_PARAMETERS
+    assert make_key(cache, output_schema=None) == GOLDEN_KEY
+
+
+def test_key_changes_with_the_output_schema() -> None:
+    cache = ResponseCache(InMemoryCache(10), ttl_s=60)
+    other_schema = OutputSchema(name=SCHEMA.name, schema={**SCHEMA.schema, "required": ["team"]})
+    other_name = OutputSchema(name="otro_esquema", schema=SCHEMA.schema)
+
+    keys = {
+        make_key(cache),
+        make_key(cache, output_schema=SCHEMA),
+        make_key(cache, output_schema=other_schema),
+        make_key(cache, output_schema=other_name),
+    }
+
+    assert len(keys) == 4
+
+
+def test_same_output_schema_same_key_in_any_key_order() -> None:
+    cache = ResponseCache(InMemoryCache(10), ttl_s=60)
+    reordered = OutputSchema(
+        name="memory_update",
+        schema={
+            "additionalProperties": False,
+            "required": ["project_name", "team"],
+            "properties": {"team": {"type": "integer"}, "project_name": {"type": "string"}},
+            "type": "object",
+        },
+    )
+
+    assert make_key(cache, output_schema=SCHEMA) == make_key(cache, output_schema=SCHEMA)
+    assert make_key(cache, output_schema=SCHEMA) == make_key(cache, output_schema=reordered)
+
+
+def test_key_with_output_schema_is_an_opaque_digest() -> None:
+    key = make_key(ResponseCache(InMemoryCache(10), ttl_s=60), output_schema=SCHEMA)
+
+    assert len(key) == 64
+    assert all(char in "0123456789abcdef" for char in key)
 
 
 # --- ResponseCache: reglas y acierto ---------------------------------------------------

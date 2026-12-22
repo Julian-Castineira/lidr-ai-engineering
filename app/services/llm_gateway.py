@@ -6,6 +6,7 @@ fallback es propia y no la del `Router` de LiteLLM, que también cambia de prove
 401 y enmascararía una clave mal configurada.
 """
 
+import copy
 import os
 
 # Antes de importar LiteLLM: el mapa de precios se lee de la copia local (sin descargarlo de
@@ -30,7 +31,7 @@ from pydantic import SecretStr
 from app.config import Effort, Provider, Settings, api_key_variable
 from app.services.cache import ResponseCache, build_response_cache
 from app.services.pricing import calculate_cost, load_pricing
-from app.services.schemas import ChatMessage, ErrorType, QueryError, QueryResult
+from app.services.schemas import ChatMessage, ErrorType, OutputSchema, QueryError, QueryResult
 
 litellm.suppress_debug_info = True
 
@@ -112,6 +113,9 @@ class LLMGateway:
 
     Con una caché configurada, una consulta idéntica a otra reciente se sirve desde ella sin
     llamar al proveedor (ver `app/services/cache.py`).
+
+    `acomplete` admite un esquema de salida opcional: pide al proveedor una respuesta JSON
+    conforme a él y la devuelve como texto del resultado, con la misma política de errores.
     """
 
     def __init__(
@@ -197,19 +201,24 @@ class LLMGateway:
         system: str | None = None,
         max_tokens: int | None = None,
         effort: Effort | None = None,
+        output_schema: OutputSchema | None = None,
     ) -> QueryResult | QueryError:
-        """Consulta asíncrona: caché, y si falla, la cadena con reintentos y fallback."""
+        """Consulta asíncrona: caché, y si falla, la cadena con reintentos y fallback.
+
+        Con `output_schema`, el resultado trae en `content` el JSON que devuelve el proveedor.
+        Quien consulta lo valida, y debe mirar `stop_reason`: con `length` el JSON está cortado.
+        """
         if self._configuration_error is not None:
             return self._configuration_error
         cache = self._cache
         if cache is None:
-            return await self._acomplete_chain(messages, system, max_tokens, effort)
+            return await self._acomplete_chain(messages, system, max_tokens, effort, output_schema)
         # La caché es síncrona (Redis por red): se consulta fuera del event loop.
-        key = self._cache_key(cache, messages, system, max_tokens, effort)
+        key = self._cache_key(cache, messages, system, max_tokens, effort, output_schema)
         hit = await anyio.to_thread.run_sync(cache.lookup, key)
         if hit is not None:
             return hit
-        result = await self._acomplete_chain(messages, system, max_tokens, effort)
+        result = await self._acomplete_chain(messages, system, max_tokens, effort, output_schema)
         await anyio.to_thread.run_sync(cache.store, key, result)
         return result
 
@@ -219,6 +228,7 @@ class LLMGateway:
         system: str | None,
         max_tokens: int | None,
         effort: Effort | None,
+        output_schema: OutputSchema | None,
     ) -> QueryResult | QueryError:
         attempts = 0
         last_error: QueryError | None = None
@@ -226,7 +236,7 @@ class LLMGateway:
             retries = 0
             while True:
                 attempts += 1
-                request = self._request(route, messages, system, max_tokens, effort)
+                request = self._request(route, messages, system, max_tokens, effort, output_schema)
                 self._log_started(route, attempts)
                 start = time.perf_counter()
                 try:
@@ -279,6 +289,7 @@ class LLMGateway:
         system: str | None,
         max_tokens: int | None,
         effort: Effort | None,
+        output_schema: OutputSchema | None = None,
     ) -> str:
         # Parámetros efectivos: pedir el valor por defecto da la misma clave que no pedirlo.
         return cache.key(
@@ -287,6 +298,7 @@ class LLMGateway:
             messages=messages,
             max_tokens=max_tokens or self._settings.max_tokens,
             effort=effort or self._settings.effort,
+            output_schema=output_schema,
         )
 
     def _on_failure(
@@ -304,6 +316,7 @@ class LLMGateway:
         system: str | None,
         max_tokens: int | None,
         effort: Effort | None,
+        output_schema: OutputSchema | None = None,
     ) -> dict[str, Any]:
         """Argumentos de LiteLLM. Sin reintentos propios de LiteLLM ni del SDK subyacente:
         los hace esta pasarela. No se envían parámetros de muestreo."""
@@ -325,6 +338,8 @@ class LLMGateway:
             if route.provider == "gemini":
                 effort = _GEMINI_MAX_EFFORT.get(effort, effort)
             request["reasoning_effort"] = effort
+        if output_schema is not None:
+            request["response_format"] = _response_format(output_schema)
         return request
 
     def _action(self, error: QueryError, retries: int) -> Action:
@@ -606,6 +621,23 @@ def _read_until_text(chunks: Iterator[Any], state: _StreamState) -> str:
         if text:
             return text
     return ""
+
+
+def _response_format(output_schema: OutputSchema) -> dict[str, Any]:
+    """Formato de LiteLLM (el de OpenAI) para pedir una respuesta JSON conforme a un esquema.
+
+    Con `strict`, el proveedor restringe la salida al esquema. Se envía una copia: el esquema es
+    un objeto compartido entre peticiones y la biblioteca del proveedor no debe poder
+    modificarlo al adaptarlo a cada API.
+    """
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": output_schema.name,
+            "schema": copy.deepcopy(output_schema.schema),
+            "strict": True,
+        },
+    }
 
 
 def _strip_provider(model: str) -> str:

@@ -1,6 +1,7 @@
 """Contratos de salida del servicio de LLM."""
 
-from typing import Literal, TypedDict
+from dataclasses import dataclass
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -10,6 +11,18 @@ class ChatMessage(TypedDict):
 
     role: Literal["user", "assistant"]
     content: str
+
+
+@dataclass(frozen=True)
+class OutputSchema:
+    """Esquema de salida de una consulta con respuesta JSON: un nombre y su JSON Schema.
+
+    La pasarela lo traduce al formato del proveedor y lo pide en modo estricto. Devuelve el JSON
+    como texto del resultado: validar su contenido corresponde a quien consulta.
+    """
+
+    name: str
+    schema: dict[str, Any]
 
 
 ErrorType = Literal[

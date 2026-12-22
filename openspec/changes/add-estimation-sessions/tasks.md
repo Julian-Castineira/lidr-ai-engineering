@@ -24,11 +24,11 @@
 
 ## 3. Pasarela y caché: salida estructurada
 
-- [ ] 3.1 Antes de tocar `app/services/cache.py`, añadir a `tests/unit/test_cache.py` un test que fija con un valor literal la clave de una consulta sin esquema, calculada con el código actual, y verificar que pasa. Después, escribir los tests del esquema en la clave y verificar que fallan:
+- [x] 3.1 Antes de tocar `app/services/cache.py`, añadir a `tests/unit/test_cache.py` un test que fija con un valor literal la clave de una consulta sin esquema, calculada con el código actual, y verificar que pasa. Después, escribir los tests del esquema en la clave y verificar que fallan:
   - dos consultas que solo difieren en el esquema, o en que solo una lo lleva, tienen claves distintas;
   - el mismo esquema da la misma clave, también con sus claves en otro orden.
-- [ ] 3.2 Añadir `OutputSchema` (nombre y JSON Schema) a `app/services/schemas.py` y el parámetro opcional del esquema a `ResponseCache.key`, que solo entra en la clave cuando se pide (decisión 12). Verificar que pasan los tests de 3.1, que la clave fijada no cambia y que `KEY_VERSION` sigue igual.
-- [ ] 3.3 Escribir `tests/unit/test_gateway_structured.py` con `FakeLiteLLM` y verificar que falla:
+- [x] 3.2 Añadir `OutputSchema` (nombre y JSON Schema) a `app/services/schemas.py` y el parámetro opcional del esquema a `ResponseCache.key`, que solo entra en la clave cuando se pide (decisión 12). Verificar que pasan los tests de 3.1, que la clave fijada no cambia y que `KEY_VERSION` sigue igual.
+- [x] 3.3 Escribir `tests/unit/test_gateway_structured.py` con `FakeLiteLLM` y verificar que falla:
   - con esquema, la llamada lleva `response_format` con `json_schema`, el nombre, el esquema y `strict` verdadero, y el resultado trae el JSON como texto con sus tokens, latencia y coste;
   - sin esquema, la llamada no lleva `response_format`;
   - con el principal en 529, el respaldo recibe el mismo `response_format` y el resultado indica respaldo usado;
@@ -36,8 +36,8 @@
   - `finish_reason` `length` llega como motivo de parada `length` y no se guarda en la caché;
   - una consulta con esquema repetida sale de la caché con una sola llamada al LLM, y la misma consulta sin esquema no comparte entrada con ella;
   - `max_tokens` y `effort` pasados por llamada llegan a LiteLLM como `max_tokens` y `reasoning_effort`.
-- [ ] 3.4 Añadir `output_schema` a `LLMGateway.acomplete` y construir el `response_format` dentro de `app/services/llm_gateway.py` (decisión 11), sin cambiar `stream()`. Verificar que pasan los tests de 3.3, que los tests existentes de la pasarela y de la caché siguen en verde sin cambios y que LiteLLM solo se importa en ese módulo.
-- [ ] 3.5 Actualizar en el README las secciones «Proveedores y fallback» (salida estructurada opcional) y «Caché de respuestas» (el esquema forma parte de la clave) y verificar que lo descrito coincide con los tests de 3.1 y 3.3.
+- [x] 3.4 Añadir `output_schema` a `LLMGateway.acomplete` y construir el `response_format` dentro de `app/services/llm_gateway.py` (decisión 11), sin cambiar `stream()`. Verificar que pasan los tests de 3.3, que los tests existentes de la pasarela y de la caché siguen en verde sin cambios y que LiteLLM solo se importa en ese módulo.
+- [x] 3.5 Actualizar en el README las secciones «Proveedores y fallback» (salida estructurada opcional) y «Caché de respuestas» (el esquema forma parte de la clave) y verificar que lo descrito coincide con los tests de 3.1 y 3.3.
 
 ## 4. Plantillas `estimation/v4` y `project_memory/v1`
 

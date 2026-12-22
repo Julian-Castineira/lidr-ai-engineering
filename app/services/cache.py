@@ -1,7 +1,8 @@
 """Caché exact-match de respuestas del LLM: en memoria del proceso o en Redis.
 
 La clave es un SHA-256 de todo lo que afecta a la respuesta (cadena de modelos, system
-prompt, mensajes y parámetros). Solo se guardan respuestas completas del modelo principal.
+prompt, mensajes, parámetros y, si se pide una respuesta JSON, su esquema de salida). Solo se
+guardan respuestas completas del modelo principal.
 Cualquier fallo de la caché es un fallo de caché más (fail-open): la consulta sigue contra
 el proveedor. Nunca se registra el contenido de los mensajes ni de las respuestas.
 """
@@ -18,7 +19,7 @@ import redis
 import structlog
 
 from app.config import Settings
-from app.services.schemas import ChatMessage, QueryError, QueryResult
+from app.services.schemas import ChatMessage, OutputSchema, QueryError, QueryResult
 
 logger = structlog.get_logger(__name__)
 
@@ -128,9 +129,10 @@ class ResponseCache:
         messages: Sequence[ChatMessage],
         max_tokens: int,
         effort: str | None,
+        output_schema: OutputSchema | None = None,
     ) -> str:
         """SHA-256 de los componentes que afectan a la respuesta, con espacios normalizados."""
-        payload = {
+        payload: dict[str, Any] = {
             "v": KEY_VERSION,
             "chain": list(chain),
             "system": _normalize(system or ""),
@@ -138,6 +140,10 @@ class ResponseCache:
             "max_tokens": max_tokens,
             "effort": effort,
         }
+        # Solo cuando se pide: sin esquema, la clave es la de antes de admitirlos y las entradas
+        # ya guardadas siguen sirviendo (lo fija un test con un valor literal).
+        if output_schema is not None:
+            payload["output_schema"] = {"name": output_schema.name, "schema": output_schema.schema}
         canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
