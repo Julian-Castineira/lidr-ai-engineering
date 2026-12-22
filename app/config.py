@@ -18,6 +18,8 @@ LogFormat = Literal["auto", "console", "json"]
 HourlyRate = Annotated[Decimal, Field(gt=0)]
 # Versión de las plantillas de estimación (app/prompts/estimation/vN/) que se sirve por defecto.
 DEFAULT_ESTIMATION_PROMPT_VERSION = "v3"
+# Versión de esas plantillas que usan los turnos de una sesión: la primera con memoria del proyecto.
+DEFAULT_SESSION_PROMPT_VERSION = "v4"
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
     "desarrollo": Decimal("62.50"),
@@ -99,6 +101,30 @@ class Settings(BaseSettings):
     # Secreta: la URL de Redis puede llevar contraseña.
     cache_url: SecretStr | None = Field(default=None, validation_alias="CACHE_URL")
     cache_max_entries: int = Field(default=256, ge=1, validation_alias="CACHE_MAX_ENTRIES")
+    # Sesiones de estimación: conversaciones sobre un mismo proyecto, en la memoria del proceso.
+    # Ventana del historial: turnos completos (mensaje y estimación) que se reenvían al modelo.
+    session_max_turns: int = Field(default=6, ge=1, validation_alias="SESSION_MAX_TURNS")
+    # El presupuesto lo fija el precio, no la ventana de contexto: mantiene el prompt por debajo de
+    # los 100.000 tokens a partir de los cuales claude-haiku-5-5 cobra el tramo alto a toda la
+    # petición (ver pricing.py). Un test vigila la suma con el resto del prompt.
+    session_max_history_chars: int = Field(
+        default=100_000, ge=1, validation_alias="SESSION_MAX_HISTORY_CHARS"
+    )
+    # Caducidad por inactividad y máximo de sesiones: acotan la memoria del proceso.
+    session_ttl_s: int = Field(default=3_600, ge=1, validation_alias="SESSION_TTL_S")
+    session_max_sessions: int = Field(default=100, ge=1, validation_alias="SESSION_MAX_SESSIONS")
+    # Versión de plantillas de los turnos. El patrón solo admite nombres de versión; que exista y
+    # que incluya la memoria del proyecto lo comprueba el arranque de la aplicación.
+    session_prompt_version: str = Field(
+        default=DEFAULT_SESSION_PROMPT_VERSION,
+        pattern=r"^v[1-9][0-9]*$",
+        validation_alias="SESSION_PROMPT_VERSION",
+    )
+    # Consulta de extracción de la memoria del proyecto: una por turno, tras la estimación.
+    session_memory_max_tokens: int = Field(
+        default=2_048, ge=1, validation_alias="SESSION_MEMORY_MAX_TOKENS"
+    )
+    session_memory_effort: Effort = Field(default="low", validation_alias="SESSION_MEMORY_EFFORT")
 
     @field_validator("fallback_models", mode="before")
     @classmethod

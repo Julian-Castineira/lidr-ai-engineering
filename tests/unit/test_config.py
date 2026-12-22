@@ -44,6 +44,13 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LOG_FORMAT",
         "ESTIMATION_API_URL",
         "ESTIMATION_API_TIMEOUT_S",
+        "SESSION_MAX_TURNS",
+        "SESSION_MAX_HISTORY_CHARS",
+        "SESSION_TTL_S",
+        "SESSION_MAX_SESSIONS",
+        "SESSION_PROMPT_VERSION",
+        "SESSION_MEMORY_MAX_TOKENS",
+        "SESSION_MEMORY_EFFORT",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -191,6 +198,14 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("ESTIMATION_API_URL", "ftp://ejemplo"),
         ("ESTIMATION_API_URL", "127.0.0.1:8000"),
         ("ESTIMATION_API_TIMEOUT_S", "0"),
+        ("SESSION_MAX_TURNS", "0"),
+        ("SESSION_MAX_HISTORY_CHARS", "0"),
+        ("SESSION_TTL_S", "0"),
+        ("SESSION_MAX_SESSIONS", "0"),
+        ("SESSION_MEMORY_MAX_TOKENS", "0"),
+        ("SESSION_PROMPT_VERSION", "4"),
+        ("SESSION_PROMPT_VERSION", "../v4"),
+        ("SESSION_MEMORY_EFFORT", "turbo"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -306,3 +321,44 @@ def test_estimation_api_client_defaults_and_override(monkeypatch: pytest.MonkeyP
     settings = make_settings()
     assert settings.estimation_api_url == "https://estimador.ejemplo.test"
     assert settings.estimation_api_timeout_s == 30.5
+
+
+def test_session_defaults() -> None:
+    settings = make_settings()
+
+    assert settings.session_max_turns == 6
+    assert settings.session_max_history_chars == 100_000
+    assert settings.session_ttl_s == 3_600
+    assert settings.session_max_sessions == 100
+    assert settings.session_prompt_version == "v4"
+    assert settings.session_memory_max_tokens == 2_048
+    assert settings.session_memory_effort == "low"
+
+
+def test_session_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SESSION_MAX_TURNS", "3")
+    monkeypatch.setenv("SESSION_MAX_HISTORY_CHARS", "5000")
+    monkeypatch.setenv("SESSION_TTL_S", "120")
+    monkeypatch.setenv("SESSION_MAX_SESSIONS", "2")
+    monkeypatch.setenv("SESSION_PROMPT_VERSION", "v12")
+    monkeypatch.setenv("SESSION_MEMORY_MAX_TOKENS", "512")
+    monkeypatch.setenv("SESSION_MEMORY_EFFORT", "medium")
+    settings = make_settings()
+
+    assert settings.session_max_turns == 3
+    assert settings.session_max_history_chars == 5_000
+    assert settings.session_ttl_s == 120
+    assert settings.session_max_sessions == 2
+    assert settings.session_prompt_version == "v12"
+    assert settings.session_memory_max_tokens == 512
+    assert settings.session_memory_effort == "medium"
+
+
+def test_empty_session_variables_use_the_defaults(tmp_path: Path) -> None:
+    # Como el resto de variables: vacía en .env equivale a no definida.
+    env_file = tmp_path / ".env"
+    env_file.write_text("SESSION_PROMPT_VERSION=\nSESSION_MEMORY_EFFORT=\n", encoding="utf-8")
+
+    settings = Settings(_env_file=env_file)  # type: ignore[call-arg]
+    assert settings.session_prompt_version == "v4"
+    assert settings.session_memory_effort == "low"

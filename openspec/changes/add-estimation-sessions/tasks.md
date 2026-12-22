@@ -2,13 +2,13 @@
 
 ## 1. Dependencia y configuración
 
-- [ ] 1.1 Ejecutar `uv add "python-multipart>=0.0.34"` y comprobar que aparece como dependencia directa en `pyproject.toml`, que `uv.lock` se actualiza sin cambiar otras versiones y que `uv run pytest` sigue en verde (línea base: 496 tests).
-- [ ] 1.2 Escribir en `tests/unit/test_config.py` los tests de las variables de sesión y verificar que fallan:
+- [x] 1.1 Ejecutar `uv add "python-multipart>=0.0.34"` y comprobar que aparece como dependencia directa en `pyproject.toml`, que `uv.lock` se actualiza sin cambiar otras versiones y que `uv run pytest` sigue en verde (línea base: 496 tests).
+- [x] 1.2 Escribir en `tests/unit/test_config.py` los tests de las variables de sesión y verificar que fallan:
   - valores por defecto: `SESSION_MAX_TURNS` 6, `SESSION_MAX_HISTORY_CHARS` 100.000, `SESSION_TTL_S` 3.600, `SESSION_MAX_SESSIONS` 100, `SESSION_PROMPT_VERSION` `v4`, `SESSION_MEMORY_MAX_TOKENS` 2.048 y `SESSION_MEMORY_EFFORT` `low`;
   - con el valor 0, cada una de las cinco variables numéricas se rechaza con un error que la nombra;
   - `SESSION_PROMPT_VERSION` con `4` o `../v4` y `SESSION_MEMORY_EFFORT` con `turbo` se rechazan con un error que nombra la variable;
   - `test_env_example_matches_settings` exige las siete variables en `.env.example`.
-- [ ] 1.3 Añadir las siete variables a `app/config.py` (sin el prefijo `LLM_`, con `validation_alias`) y documentarlas en `.env.example` con su valor por defecto y una línea de explicación (decisión 18). Verificar que pasan los tests de 1.2 y el resto de `test_config.py`.
+- [x] 1.3 Añadir las siete variables a `app/config.py` (sin el prefijo `LLM_`, con `validation_alias`) y documentarlas en `.env.example` con su valor por defecto y una línea de explicación (decisión 18). Verificar que pasan los tests de 1.2 y el resto de `test_config.py`.
 
 ## 2. Memoria tipada: esquema, saneado y fusión
 
