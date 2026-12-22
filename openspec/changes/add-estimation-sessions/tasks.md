@@ -12,7 +12,7 @@
 
 ## 2. Memoria tipada: esquema, saneado y fusión
 
-- [ ] 2.1 Escribir `tests/unit/test_project_memory.py` (solo código puro, sin LLM) y verificar que falla:
+- [x] 2.1 Escribir `tests/unit/test_project_memory.py` (solo código puro, sin LLM) y verificar que falla:
   - `ProjectMetadata()` tiene los tres escalares nulos y las tres listas vacías, y rechaza campos desconocidos y valores fuera de los límites;
   - saneado: los saltos de línea, tabuladores y espacios repetidos quedan en un espacio; se eliminan `<`, `>` y los caracteres de control y de formato (por ejemplo `\x00`, `\u200b` y `\u202e`); se recortan los extremos; un texto largo se corta a su límite; `"   "` y `"<>"` se ignoran;
   - fusión, un test por escenario de los requisitos «Rectificación de hechos», «Fusión determinista», «Saneado de los valores de la memoria» y «Límites de la memoria» de `specs/project-memory/spec.md`;
@@ -20,7 +20,7 @@
   - nombre del título: `## Estimación: Plataforma de reservas` da ese nombre, saneado y con 80 caracteres como máximo; una estimación sin título no da nombre; solo se aplica si `project_name` está vacío;
   - `changed_fields(antes, después)` devuelve los nombres de los campos que difieren, sin valores;
   - el JSON Schema de `MemoryUpdate` tiene `additionalProperties` falso, sus ocho propiedades obligatorias y ninguna palabra clave que Anthropic rechaza (`minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `minItems`, `maxItems`).
-- [ ] 2.2 Implementar `app/schemas/session.py` (constantes de los límites y `ProjectMetadata`) y la parte pura de `app/services/project_memory.py` (`MemoryUpdate`, saneado, `merge`, nombre del título y `changed_fields`), según las decisiones 7, 8 y 9. Verificar que pasan los tests de 2.1, `ruff` y `mypy`.
+- [x] 2.2 Implementar `app/schemas/session.py` (constantes de los límites y `ProjectMetadata`) y la parte pura de `app/services/project_memory.py` (`MemoryUpdate`, saneado, `merge`, nombre del título y `changed_fields`), según las decisiones 7, 8 y 9. Verificar que pasan los tests de 2.1, `ruff` y `mypy`.
 
 ## 3. Pasarela y caché: salida estructurada
 
