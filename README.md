@@ -79,7 +79,7 @@ uv run mypy app experiments streamlit_app.py
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # Anthropic, Gemini, fallback real y estimaciones (tres formatos y streaming)
+uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming) y una sesión de tres turnos
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 

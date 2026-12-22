@@ -128,7 +128,7 @@
   - el mismo primer mensaje en una segunda sesión responde con `cache_hit` verdadero, `cost_usd` 0 y sin ninguna llamada al LLM;
   - con el principal en 529, responde el respaldo (`provider` `gemini`, `fallback_used` verdadero);
   - `?prompt_version=v3` se ignora y la respuesta tiene `prompt_version` `v4`.
-- [x] 8.3 Implementar `app/routers/sessions.py` con los tres endpoints, las dependencias (store, sesión con el campo `session` vinculado al registro y turno validado) y los modelos de respuesta y de error en `app/schemas/session.py` (decisiones 1, 2, 6 y 16). Verificar que pasan los tests de 8.2, `ruff` y `mypy`.
+- [x] 8.3 Implementar `app/routers/sessions.py` con los tres endpoints, las dependencias (store, sesión con el campo `session` vinculado al registro y turno validado) y los modelos de respuesta y de error en `app/schemas/session.py` (decisiones 1, 2, 6 y 16). Verificar que pasan los tests de 8.2, `ruff` y `mypy`. Tras la revisión de 9.4, el campo `session` lo vincula `RequestIdMiddleware` y la ruta tiene una dependencia más, `require_form`.
 - [x] 8.4 Añadir a `tests/unit/test_app.py` los tests del arranque y de OpenAPI y verificar que fallan:
   - con `SESSION_PROMPT_VERSION` `v3`, el arranque falla con un error que nombra la variable; con `v99`, nombra la variable y las versiones disponibles;
   - el arranque crea el store con los valores de la configuración;
@@ -141,7 +141,7 @@
   - una petición a una sesión inexistente no deja el identificador completo en ningún registro;
   - una petición posterior a `POST /api/v1/estimate` no lleva el campo `session`;
   - `session_created` informa el número de sesiones activas.
-- [x] 8.7 Ampliar `SENSITIVE_KEYS` y añadir a `app/logging_config.py` el procesador que recorta el identificador en las rutas `/sessions/<id>` (decisión 17). Verificar que pasan los tests de 8.6 y que los tests de registro existentes siguen en verde.
+- [x] 8.7 Ampliar `SENSITIVE_KEYS` y añadir a `app/logging_config.py` el procesador que recorta el identificador en las rutas `/sessions/<id>` (decisión 17). Verificar que pasan los tests de 8.6 y que los tests de registro existentes siguen en verde. Tras la revisión de 9.4, el recorte se aplica a la línea renderizada y no en un procesador.
 - [x] 8.8 Actualizar la documentación y verificar que los comandos del README funcionan tal como están escritos contra el servicio levantado:
   - README, sección nueva «Sesiones de estimación»: los tres endpoints con ejemplos de `curl` (con `--form-string` para `transcript`), la ventana y sus dos límites, la memoria y cómo se extrae, por qué las sesiones viven en la memoria del proceso (un solo worker, se pierden al reiniciar), los códigos 400, 404, 409 y 422, la privacidad y que `cost_usd` es el de la estimación;
   - README, «Estructura» y «Registros y trazabilidad» (eventos nuevos e identificador abreviado);
@@ -149,16 +149,83 @@
 
 ## 9. Verificación de integración
 
-- [ ] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app experiments streamlit_app.py` y `openspec validate add-estimation-sessions --strict`, y verificar que todo pasa sin regresiones. Anotar el número de tests antes y después.
-- [ ] 9.2 Escribir `tests/live/test_sessions_live.py` con una conversación ficticia de tres turnos y ejecutarla con `uv run pytest -m live tests/live/test_sessions_live.py` (menos de 0,02 USD). Verificar que el título de la segunda estimación mantiene el nombre del proyecto, que la memoria cambia entre turnos y que una rectificación («ya no usamos…») retira la tecnología y la deja en `rejected_options`. Anotar latencia, tokens y coste reales de la estimación y de la extracción de cada turno.
-- [ ] 9.3 Levantar `uv run uvicorn app.main:app` y comprobar a mano con `curl`:
+- [x] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app experiments streamlit_app.py` y `openspec validate add-estimation-sessions --strict`, y verificar que todo pasa sin regresiones. Anotar el número de tests antes y después.
+
+  Resultado (22-12-2026): 906 tests sin red en verde (496 antes del cambio) y 13 `live` excluidos por defecto (12 antes). `ruff check` y `ruff format --check` sin errores (160 ficheros), `mypy` sin errores (37 ficheros) y el cambio es válido en modo estricto.
+- [x] 9.2 Escribir `tests/live/test_sessions_live.py` con una conversación ficticia de tres turnos y ejecutarla con `uv run pytest -m live tests/live/test_sessions_live.py` (menos de 0,02 USD). Verificar que el título de la segunda estimación mantiene el nombre del proyecto, que la memoria cambia entre turnos y que una rectificación («ya no usamos…») retira la tecnología y la deja en `rejected_options`. Anotar latencia, tokens y coste reales de la estimación y de la extracción de cada turno.
+
+  Resultado (22-12-2026, `claude-haiku-5-5`, sin caché): en verde en dos ejecuciones seguidas, con la misma memoria final. Cifras de la primera (tokens de entrada / salida):
+
+  | Turno | Estimación | Extracción de la memoria |
+  |---|---|---|
+  | 1, transcripción | 6.457 ms, 4.099 / 1.281, 0,00105 USD | 1.832 ms, 4.602 / 161, 0,00054 USD |
+  | 2, rectificación | 5.635 ms, 5.127 / 1.409, 0,00122 USD | 1.881 ms, 4.568 / 158, 0,00054 USD |
+  | 3, equipo | 4.834 ms, 5.787 / 1.120, 0,00114 USD | 946 ms, 4.565 / 79, 0,00050 USD |
+
+  Total de la conversación: 0,00498 USD (0,00522 USD en la segunda ejecución). La extracción añade entre 1 y 2 s y unos 0,0005 USD a cada turno.
+
+  Hallazgo: con la primera redacción de `project_memory/v1`, la rectificación retiraba la tecnología pero el alcance la seguía nombrando. Se corrigió con una regla en el prompt, evaluada con la API real (de 7/10 a 10/10 en seis casos; ver la decisión 13 del diseño), y el test comprueba que el alcance ya no la nombra.
+
+  Repetición tras la revisión de 9.4 (22-12-2026): los mensajes del test ya no repiten frases de los ejemplos del prompt de extracción (el plazo es «el 15 de marzo» y el tercer turno dice «Contad con un equipo de cinco personas»), para que el acierto no pueda venir de copiar un ejemplo. En verde, con 0,00505 USD en total:
+
+  | Turno | Estimación | Extracción de la memoria |
+  |---|---|---|
+  | 1, transcripción | 7.486 ms, 4.115 / 1.545, 0,00118 USD | 1.775 ms, 4.618 / 181, 0,00055 USD |
+  | 2, rectificación | 5.386 ms, 5.169 / 1.138, 0,00109 USD | 1.214 ms, 4.588 / 158, 0,00054 USD |
+  | 3, equipo | 5.641 ms, 5.905 / 1.198, 0,00119 USD | 899 ms, 4.584 / 79, 0,00050 USD |
+
+  Memoria final: nombre «Atlas», equipo de 5, HubSpot en `rejected_options` y fuera de las tecnologías y del alcance, y el plazo como restricción. El test no distingue si el modelo mantiene los hechos por la memoria o por el historial, que a los tres turnos sigue completo: eso lo prueban los tests sin red de la ventana.
+- [x] 9.3 Levantar `uv run uvicorn app.main:app` y comprobar a mano con `curl`:
   - `/docs` muestra los tres endpoints de sesión y el formulario del turno;
   - `POST /api/v1/sessions`, dos turnos (el segundo, una rectificación corta) y `GET /api/v1/sessions/{id}` con la memoria actualizada;
   - un UUID inventado da 404 y un primer mensaje corto da 422;
   - el registro muestra `session_created`, `estimation_completed`, `session_memory_extracted` y `session_turn_completed` con `session` abreviado, la línea de acceso con el identificador recortado y ningún contenido.
 
   Anotar las cifras para la memoria de la sesión.
-- [ ] 9.4 Comprobar la Definition of Done: tests nuevos en verde y sin regresiones, documentación al día (README, OpenAPI, `.env.example`, `CLAUDE.md` y `openspec/config.yaml`), cada escenario de las specs delta cubierto por un test o por una comprobación anotada de 9.2 o 9.3, y ninguna divergencia entre el código y los artefactos. Si la implementación obligó a desviarse, los artefactos se han actualizado antes de seguir.
+
+  Resultado (22-12-2026, servicio con `APP_ENV=production` y registro en JSON, comandos del README ejecutados tal como están escritos): las cuatro comprobaciones se cumplen.
+
+  - `/docs` responde 200 y `openapi.json` publica los tres endpoints y el formulario `multipart/form-data` con sus cuatro campos obligatorios. No se ha revisado en un navegador cómo lo pinta Swagger UI.
+  - Conversación del README: turno 1, estimación en 5.688 ms (4.010 / 1.132 tokens, 0,000967 USD) y extracción en 1.680 ms (4.513 / 146, 0,000524 USD); turno 2, estimación en 6.542 ms (4.963 / 1.629, 0,001311 USD) y extracción en 1.458 ms (4.553 / 142, 0,000526 USD). Tras la rectificación, la memoria tiene HubSpot en `rejected_options`, fuera de las tecnologías y fuera del alcance.
+  - UUID inventado: 404 `session_not_found` en `GET` y en el turno. Primer mensaje de 14 caracteres: 422 `string_too_short`, sin el texto enviado.
+  - Registro: `session` con 8 caracteres en todos los eventos, líneas de acceso con el identificador recortado, ningún UUID completo y ningún texto de los mensajes, las estimaciones ni la memoria.
+
+  Comprobaciones reales añadidas: dos turnos simultáneos en la misma sesión (409 `session_busy` para el segundo y 200 para el primero, con un solo turno guardado); la misma conversación repetida en otra sesión (las cuatro consultas desde la caché, 0 USD y 0,1 ms); campo de 2 MiB (400, también en una sesión inexistente); mensaje de 60.007 caracteres (422 `string_too_long`); identificador mal formado, campo ausente y valor fuera de lista (422), y JSON en lugar de formulario (422 ese día; la spec pide 400 y la revisión de 9.4 lo corrigió). En Windows con Git Bash, `curl --form-string` envía bien las letras acentuadas pero pierde caracteres como `€` o `—`; desde un fichero UTF-8 con `-F "transcript=<fichero"` llegan intactos (documentado en el README).
+- [x] 9.4 Comprobar la Definition of Done: tests nuevos en verde y sin regresiones, documentación al día (README, OpenAPI, `.env.example`, `CLAUDE.md` y `openspec/config.yaml`), cada escenario de las specs delta cubierto por un test o por una comprobación anotada de 9.2 o 9.3, y ninguna divergencia entre el código y los artefactos. Si la implementación obligó a desviarse, los artefactos se han actualizado antes de seguir.
+
+  Resultado (22-12-2026): cumplida, con cinco divergencias encontradas y corregidas.
+
+  **Trazabilidad.** Dos revisiones independientes, de solo lectura, recorrieron los 123 escenarios de las siete specs delta contra el código y los tests: 120 cubiertos, 3 parciales y ninguno sin cubrir. Cada hallazgo se contrastó con el código antes de actuar.
+
+  **Divergencias corregidas.** En las cinco, el texto del requisito ya pedía el comportamiento correcto: se corrigió el código, con un test que fallaba antes, y se añadieron seis escenarios que lo hacen explícito (129 en total).
+
+  | Qué fallaba | Corrección | Spec |
+  |---|---|---|
+  | Una tecnología de más de 60 caracteres, descartada o readoptada con su nombre completo, quedaba en `mentioned_technologies` y en `rejected_options` a la vez | `merge()` compara entre las dos listas con el nombre recortado al límite de una tecnología (decisión 7) | `project-memory`, «Rectificación de hechos» |
+  | Un turno con un cuerpo JSON, de texto o vacío respondía 422 o 404, no 400 | `require_form`, primera dependencia de la ruta (decisión 2) | `estimation-sessions`, «Formulario ilegible o campo demasiado grande» |
+  | El 400 de un formulario ilegible se registraba sin el campo `session` | `RequestIdMiddleware` vincula la sesión a partir de la ruta (decisión 17) | `structured-logging`, «Identificador de sesión abreviado» |
+  | Una ruta de sesión dentro de una lista, de un diccionario o del texto de un objeto salía con el identificador completo | El recorte se aplica a la línea ya renderizada (decisión 17) | `structured-logging`, «Identificador de sesión abreviado» |
+  | Los avisos del analizador de formularios citan bytes del cuerpo recibido | Su logger se limita a ERROR (decisión 17) | `structured-logging`, «Datos sensibles fuera de los registros» |
+
+  **Cobertura reforzada.** Los tres escenarios parciales tienen ya un test que los cubre enteros: «El system prompt siempre se envía» (el system prompt del noveno turno lleva la memoria de ese turno), «Versión anterior conservada» y «Evento de render». Además: causas de fallo de la extracción (`truncated`, negativa y petición rechazada), valores negativos de `SESSION_*`, contexto de registro que no pasa a la petición siguiente, y dos aserciones que no comprobaban nada, ya corregidas. Total: 943 tests sin red (906 antes de la revisión).
+
+  **Comprobaciones por mutación** (el fichero se restaura byte a byte): sin el nivel del logger del analizador fallan 2 tests; sin la vinculación de la sesión en el middleware, 6; sin la limpieza del contexto, 1; y sin la rama de la extracción truncada, 4.
+
+  **Hipótesis descartada con llamadas reales.** Una revisión planteó que una estimación truncada y vacía, guardada como turno, bloquearía la sesión porque los proveedores rechazarían un mensaje de asistente vacío. `claude-haiku-5-5` y `gemini-3.5-flash-lite` lo aceptan (tres llamadas, menos de 0,0001 USD): el escenario «Estimación truncada» se mantiene.
+
+  **Sin cambio, con su razón.**
+
+  - «Timeout del proveedor» responde 504 solo con un modelo configurado: con respaldo, la pasarela rota. Es la convención de la spec vigente `estimation-api`.
+  - El prompt de extracción no se toca: da el límite de cada campo que recibe texto nuevo, los campos de baja copian valores de la memoria y el tamaño de las listas lo aplica `merge()`. Está evaluado con 10/10.
+  - La línea de acceso se prueba con un registro sintético de `uvicorn.access` y, con el servidor real, a mano (9.3 y abajo).
+
+  **Verificación final.** `uv run pytest`: 943 en verde y 13 `live` excluidos. `ruff check`, `ruff format --check` (160 ficheros) y `mypy` (37 ficheros) sin errores. `openspec validate add-estimation-sessions --strict` y `openspec validate --specs` (9 specs), válidos. Test `live` repetido: en verde, 0,00505 USD (cifras en 9.2). Servidor real con registro en JSON: un cuerpo JSON, un multipart mal formado, un cuerpo JSON sobre un UUID desconocido y otro sobre un identificador mal formado responden 400; la línea de acceso lleva `session` con 8 caracteres y la ruta recortada; la sesión sigue con 0 turnos; y el registro no contiene el identificador completo, ningún aviso del analizador ni texto del cuerpo.
+
+  **Documentación.** README (errores de un turno y registros), `CLAUDE.md`, `openspec/config.yaml` y `design.md` (comprobaciones, decisiones 2, 3, 7, 13, 17 y 18, y riesgos). `.env.example` no cambia: no hay variables nuevas. El OpenAPI describe el 400 nuevo.
+
+  **No verificado.** Cómo pinta Swagger UI el formulario en un navegador.
+
+  **Para `add-session-attachments`** (riesgo anotado en el diseño): una parte con nombre de fichero no cuenta para el límite de 1 MiB por campo; enviada con un nombre de campo desconocido se ignora, y enviada como `transcript` produce el 422 por defecto del framework, que devuelve el nombre y el tamaño de la subida, no su contenido.
 
 ## Workflow follow-up
 

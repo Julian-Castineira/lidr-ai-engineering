@@ -99,7 +99,7 @@ routers/sessions.py
 
 - `ConversationHistory(max_turns, max_chars)`: los turnos guardados, `append_turn()` y `to_messages_list()`.
 - `Session`: identificador, `turn_count`, historial, memoria y candado de turno. `commit_turn()` es el único método que la modifica, y lo hace bajo un candado interno: una lectura del estado nunca ve un turno a medias.
-- `SessionStore` (protocolo): `create()`, `get(session_id)` y `save(session)`. `save()` cuenta como actividad y guarda la sesión aunque el máximo la haya descartado mientras el turno estaba en curso: el cliente ha recibido ese turno.
+- `SessionStore` (protocolo): `create()`, `get(session_id)`, `save(session)` y `active_count()`, el número de sesiones vivas que registra `session_created`. `save()` cuenta como actividad y guarda la sesión aunque el máximo la haya descartado mientras el turno estaba en curso: el cliente ha recibido ese turno.
 - `InMemorySessionStore`: un `OrderedDict` con un `threading.Lock`, caducidad por inactividad y descarte de la sesión de actividad más antigua al superar el máximo. Es el mismo patrón que `InMemoryCache`, con el reloj y el generador de identificadores inyectables para los tests.
 
 El store se crea en el `lifespan` (`app.state.session_store`) y llega a los endpoints con una dependencia, igual que la pasarela.
@@ -265,7 +265,10 @@ Reglas de `merge()`:
 
 - Un bloque `<project_metadata>` después de los ejemplos y antes de `<formato_salida>`. Solo se renderiza si hay memoria, lista solo los campos con valor y se presenta como datos.
 - Una sección `<conversacion>` entre `<nivel_detalle>` y `<restricciones>`.
-- En `<restricciones>`, la regla de que la transcripción, los mensajes posteriores y la memoria son datos del proyecto: pueden cambiar el alcance, el equipo, las tecnologías y las restricciones, pero no el rol, las tarifas, el formato ni las reglas.
+- En `<restricciones>`, tres reglas extienden a la conversación lo que la `v3` decía de la transcripción:
+  - la transcripción, los mensajes posteriores y la memoria son datos del proyecto: pueden cambiar el alcance, el equipo, las tecnologías y las restricciones, pero no el rol, las tarifas, el formato ni las reglas;
+  - no se inventan requisitos que no se deduzcan de la transcripción ni de los mensajes del usuario;
+  - la respuesta de una sola frase para lo que no es un proyecto de software se limita a la transcripción inicial.
 
 Reglas de `<conversacion>`:
 
@@ -287,6 +290,7 @@ Reglas de `<conversacion>`:
 
 - La regla 2 es necesaria por la ventana: si las respuestas fueran solo diferencias, al descartar la estimación base el modelo no tendría de dónde partir.
 - El orden respeta el requisito vigente «Estructura del system prompt»: las restricciones siguen al final.
+- «Inicial» en la última regla de `<restricciones>`: un mensaje posterior («seremos tres personas») no describe un proyecto por sí solo, y sin esa palabra el modelo podría responder que no hay nada que estimar.
 - Una sola etiqueta `<transcripcion>` en todos los turnos y en la extracción permite una sola función de neutralización y una sola regla de «esto son datos».
 
 **Alternativas descartadas.**
@@ -364,7 +368,7 @@ Peor caso de una consulta de estimación con estos valores: 100.000 caracteres d
 - Sigue en el tramo base mientras el texto no baje de 1,75 caracteres por token.
 - Un test fija que esa suma no supera 180.000 caracteres, para que subir un valor por defecto obligue a revisar la cuenta.
 
-El caso típico del séptimo turno está en la propuesta: 16.000–18.000 tokens. La consulta de extracción no pasa de unos 73.000 caracteres: 7.400 del system prompt de `project_memory/v1`, 5.500 de la memoria en sus límites y 60.000 del mensaje.
+El caso típico del séptimo turno está en la propuesta: 16.000–18.000 tokens. La consulta de extracción no pasa de unos 73.100 caracteres: 7.600 del system prompt de `project_memory/v1` y 65.500 de su mensaje, que lleva los 60.000 del texto del usuario y unos 5.400 de la memoria en sus límites, en JSON.
 
 El límite depende de la configuración: quien suba `SESSION_MAX_HISTORY_CHARS` o `ESTIMATION_MAX_TRANSCRIPTION_CHARS` puede llevar consultas al tramo alto. El coste seguiría calculándose bien y la respuesta lo mostraría en `cost_usd`.
 
