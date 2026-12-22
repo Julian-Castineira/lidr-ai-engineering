@@ -176,7 +176,7 @@ Las métricas de la respuesta (`usage`, `latency_ms`, `cost_usd`, `cache_hit`) s
 
 - `ProjectMetadata` (contrato HTTP, en `app/schemas/session.py`) tiene los seis campos de la spec.
 - `MemoryUpdate` (contrato con el LLM, en `app/services/project_memory.py`) es un delta: `project_name`, `assumed_team_size` y `agreed_scope` (nulo significa «sin cambio»), más `technologies_added`, `technologies_removed`, `constraints_added`, `constraints_removed` y `options_rejected`.
-- El flujo son tres funciones: `extract_update()` consulta al LLM, `merge()` aplica el delta y `name_from_title()` completa el nombre. Las dos últimas son puras.
+- El flujo son tres funciones: `extract_update()` consulta al LLM, `merge()` aplica el delta y `with_title_name()` completa el nombre, solo si falta, con el que `name_from_title()` lee del título de la estimación. Las dos últimas son puras.
 
 Reglas de `merge()`:
 
@@ -185,6 +185,7 @@ Reglas de `merge()`:
 - Las tecnologías retiradas y las opciones rechazadas van a `rejected_options`. Una opción rechazada que estaba entre las tecnologías sale de ellas.
 - Una tecnología añadida sale de `rejected_options`. Si un elemento llega a la vez como añadido y como retirado, gana la retirada.
 - Las comparaciones usan `casefold()`. Se conservan la primera grafía y el orden de mención. Una lista llena descarta sus elementos más antiguos.
+- Entre las tecnologías y las opciones rechazadas se compara, además, con el nombre recortado al límite de una tecnología (60 caracteres). Una opción rechazada admite 80: sin el recorte, un nombre de más de 60 caracteres no coincidiría con la tecnología ya guardada y quedaría en las dos listas a la vez.
 
 **Por qué un delta.** Si el modelo devolviera la memoria completa, podría borrar por omisión un hecho que no menciona. Con un delta, las bajas son explícitas: es la política de olvido por revisión explícita de la lección. Las otras dos políticas son la caducidad de la sesión y la sesión nueva.
 

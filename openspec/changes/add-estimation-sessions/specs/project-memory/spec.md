@@ -95,6 +95,12 @@ La memoria SHALL reflejar las rectificaciones del usuario. Una tecnología que d
 - **WHEN** la extracción devuelve la misma tecnología como añadida y como retirada
 - **THEN** prevalece la retirada: la tecnología no queda en `mentioned_technologies` y sí en `rejected_options`
 
+#### Scenario: Tecnología de nombre largo
+- **GIVEN** una memoria con una tecnología cuyo nombre, de más de 60 caracteres, se guardó recortado a su límite
+- **WHEN** la extracción devuelve el nombre completo como opción rechazada
+- **THEN** la tecnología sale de `mentioned_technologies` y queda en `rejected_options`: no está en las dos listas a la vez
+- **AND** si después la extracción la devuelve como tecnología añadida, vuelve a `mentioned_technologies` y sale de `rejected_options`
+
 ### Requirement: Fusión determinista
 La fusión de los hechos extraídos con la memoria SHALL hacerla el código, sin consultar al modelo y con el mismo resultado para las mismas entradas. Un valor nuevo de nombre, equipo o alcance sustituye al anterior, y la ausencia de valor conserva el que había. Las listas acumulan los elementos nuevos sin duplicados, sin distinguir mayúsculas de minúsculas y conservando el orden en que se mencionaron.
 

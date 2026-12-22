@@ -191,6 +191,8 @@ def merge(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMetadata:
     - Las tecnologías retiradas y las opciones rechazadas van a `rejected_options` y salen de
       las tecnologías. Una tecnología añadida sale de `rejected_options`.
     - Si un elemento llega a la vez como añadido y como retirado, gana la retirada.
+    - Entre las dos listas se compara con `_technology_key`: una opción descartada admite más
+      caracteres que una tecnología, y debe coincidir con la que se guardó recortada.
     """
     added = _stored_spelling(
         _clean_items(update.technologies_added, MAX_TECHNOLOGY_CHARS),
@@ -208,16 +210,16 @@ def merge(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMetadata:
         MAX_REJECTED_OPTION_CHARS,
     )
 
-    dropped = _keys([*removed, *rejected])
+    dropped = {_technology_key(item) for item in [*removed, *rejected]}
     technologies = [
         item
         for item in _unique([*current.mentioned_technologies, *added])
-        if _key(item) not in dropped
+        if _technology_key(item) not in dropped
     ]
-    readopted = _keys(added) - dropped
+    readopted = {_technology_key(item) for item in added} - dropped
     rejected_options = _unique(
         [
-            *(item for item in current.rejected_options if _key(item) not in readopted),
+            *(item for item in current.rejected_options if _technology_key(item) not in readopted),
             *removed,
             *rejected,
         ]
@@ -296,6 +298,16 @@ def _keys(items: Iterable[str]) -> set[str]:
     return {_key(item) for item in items}
 
 
+def _technology_key(item: str) -> str:
+    """Clave para comparar un elemento con las tecnologías, que se guardan recortadas.
+
+    Recorta igual que `sanitize_text` con el límite de una tecnología. Sin ello, una tecnología
+    de nombre largo no coincidiría con la opción descartada del mismo nombre, que admite más
+    caracteres, y quedaría en las dos listas a la vez.
+    """
+    return _key(item[:MAX_TECHNOLOGY_CHARS].rstrip())
+
+
 def _unique(items: Iterable[str]) -> list[str]:
     """Sin duplicados, con la primera grafía de cada elemento y en el orden de mención."""
     first: dict[str, str] = {}
@@ -306,9 +318,9 @@ def _unique(items: Iterable[str]) -> list[str]:
 
 def _stored_spelling(items: list[str], stored: Iterable[str], max_chars: int) -> list[str]:
     """Usa la grafía con la que un elemento ya está guardado en la otra lista, si cabe."""
-    spellings = {_key(item): item for item in stored}
+    spellings = {_technology_key(item): item for item in stored}
     result = []
     for item in items:
-        spelling = spellings.get(_key(item))
+        spelling = spellings.get(_technology_key(item))
         result.append(spelling if spelling is not None and len(spelling) <= max_chars else item)
     return result

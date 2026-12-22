@@ -225,8 +225,17 @@ def test_merge_is_deterministic() -> None:
         options_rejected=["Angular"],
     )
 
-    assert merge(current, update) == merge(current, update)
-    assert merge(current, update).model_dump_json() == merge(current, update).model_dump_json()
+    # El resultado esperado va escrito, con el orden de cada lista: comparar dos llamadas del
+    # mismo proceso no detectaría un orden que dependiera de la semilla de hash, que cambia
+    # en cada ejecución de la suite.
+    expected = ProjectMetadata(
+        project_name="Atlas",
+        mentioned_technologies=["React", "Django", "Vue"],
+        explicit_constraints=["Entrega antes de marzo"],
+        rejected_options=["Rails", "Angular"],
+    )
+    assert merge(current, update) == expected
+    assert merge(current, update).model_dump_json() == expected.model_dump_json()
 
 
 def test_merge_returns_a_new_object_and_does_not_modify_its_inputs() -> None:
@@ -346,6 +355,66 @@ def test_first_spelling_is_kept_when_an_item_changes_list() -> None:
     assert discarded.rejected_options == ["Rails"]
     assert readopted.mentioned_technologies == ["Rails"]
     assert readopted.rejected_options == []
+
+
+# Un nombre que cabe en una opción descartada (80 caracteres) y no en una tecnología (60).
+LONG_TECHNOLOGY = "Microsoft Dynamics 365 Customer Engagement con Power Platform y Dataverse"
+STORED_TECHNOLOGY = LONG_TECHNOLOGY[:MAX_TECHNOLOGY_CHARS]
+
+
+def test_long_technology_is_stored_cut_and_fits_whole_in_the_rejected_options() -> None:
+    assert MAX_TECHNOLOGY_CHARS < len(LONG_TECHNOLOGY) <= MAX_REJECTED_OPTION_CHARS
+
+    stored = merge(ProjectMetadata(), make_update(technologies_added=[LONG_TECHNOLOGY]))
+    discarded = merge(ProjectMetadata(), make_update(options_rejected=[LONG_TECHNOLOGY]))
+
+    assert stored.mentioned_technologies == [STORED_TECHNOLOGY]
+    assert discarded.rejected_options == [LONG_TECHNOLOGY]
+
+
+def test_long_technology_rejected_as_an_option_leaves_the_technologies() -> None:
+    # Escenario «Descarte expresado como opción rechazada» con un nombre largo: la memoria lo
+    # guarda recortado y el modelo puede descartarlo con el nombre completo.
+    current = ProjectMetadata(mentioned_technologies=[STORED_TECHNOLOGY, "React"])
+
+    as_rejected = merge(current, make_update(options_rejected=[LONG_TECHNOLOGY]))
+    as_removed = merge(current, make_update(technologies_removed=[LONG_TECHNOLOGY]))
+
+    assert as_rejected.mentioned_technologies == ["React"]
+    assert as_rejected.rejected_options == [STORED_TECHNOLOGY]
+    assert as_rejected == as_removed
+
+
+def test_long_rejected_option_that_is_readopted_leaves_the_rejected_options() -> None:
+    # Escenario «Tecnología readoptada» con un nombre largo: el modelo la añade tal como
+    # aparece en la memoria, y como tecnología solo caben sus primeros caracteres.
+    current = ProjectMetadata(mentioned_technologies=["React"], rejected_options=[LONG_TECHNOLOGY])
+
+    merged = merge(current, make_update(technologies_added=[LONG_TECHNOLOGY]))
+
+    assert merged.mentioned_technologies == ["React", STORED_TECHNOLOGY]
+    assert merged.rejected_options == []
+
+
+def test_rejection_wins_when_a_long_technology_is_added_and_rejected_at_once() -> None:
+    merged = merge(
+        ProjectMetadata(),
+        make_update(technologies_added=[LONG_TECHNOLOGY], options_rejected=[LONG_TECHNOLOGY]),
+    )
+
+    assert merged.mentioned_technologies == []
+    assert merged.rejected_options == [LONG_TECHNOLOGY]
+
+
+def test_long_rejected_option_does_not_remove_a_technology_it_only_starts_with() -> None:
+    option = "React Native con Expo para la aplicación móvil de los socios del club deportivo"
+    assert len(option) > MAX_TECHNOLOGY_CHARS
+    current = ProjectMetadata(mentioned_technologies=["React", "Django"])
+
+    merged = merge(current, make_update(options_rejected=[option]))
+
+    assert merged.mentioned_technologies == ["React", "Django"]
+    assert merged.rejected_options == [option]
 
 
 def test_lists_keep_the_order_of_mention() -> None:
@@ -552,6 +621,20 @@ def test_name_from_title_is_sanitized_and_limited() -> None:
 
     assert name_from_title(dirty_title) == "Portal bde clientes/b"
     assert name_from_title("## Estimación: " + "a" * 200) == "a" * MAX_PROJECT_NAME_CHARS
+
+
+def test_name_taken_from_a_dirty_title_is_stored_sanitized() -> None:
+    # Escenario «Nombre tomado del título» del saneado: lo que queda guardado en la memoria.
+    estimation = "## Estimación: Portal <b>de\x07 clientes</b>\u200b\n\n| Tarea | Horas |"
+
+    memory = with_title_name(ProjectMetadata(), estimation)
+
+    assert memory.project_name == "Portal bde clientes/b"
+    # Igual que un nombre con el mismo texto devuelto por la extracción.
+    extracted = merge(
+        ProjectMetadata(), make_update(project_name="Portal <b>de\x07 clientes</b>\u200b")
+    )
+    assert memory.project_name == extracted.project_name
 
 
 def test_title_name_is_only_applied_to_an_empty_name() -> None:
