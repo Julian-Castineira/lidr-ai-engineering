@@ -95,8 +95,8 @@
 
 ## 7. Servicio de turno
 
-- [ ] 7.1 Refactor sin cambio de comportamiento: extraer en `app/services/estimation_service.py` la consulta de una estimación a partir de una lista de mensajes, que `estimate()` pasa a usar, y hacer públicas en `app/routers/estimations.py` las funciones que reutilizará el router de sesiones (traducción de errores y construcción de la respuesta). Verificar que `uv run pytest` sigue en verde sin modificar ninguna aserción, y que pasan `ruff` y `mypy`.
-- [ ] 7.2 Escribir `tests/unit/test_session_service.py` y verificar que falla:
+- [x] 7.1 Refactor sin cambio de comportamiento: extraer en `app/services/estimation_service.py` la consulta de una estimación a partir de una lista de mensajes, que `estimate()` pasa a usar, y hacer públicas en `app/routers/estimations.py` las funciones que reutilizará el router de sesiones (traducción de errores y construcción de la respuesta). Verificar que `uv run pytest` sigue en verde sin modificar ninguna aserción, y que pasan `ruff` y `mypy`.
+- [x] 7.2 Escribir `tests/unit/test_session_service.py` y verificar que falla:
   - primer turno: la consulta de estimación lleva el system sin bloque de memoria y un único mensaje de usuario; después se hace la de extracción; la sesión queda con `turn_count` 1 y un turno en el historial;
   - segundo turno: los mensajes son, en orden, el mensaje del primer turno tal como se envió, su estimación y el mensaje nuevo en su forma de seguimiento; el system incluye el bloque con la memoria que dejó el primero;
   - un turno con `output_format` `narrative` tras otro con `line_items` exige el formato narrativo;
@@ -108,7 +108,7 @@
   - un turno correcto emite `estimation_completed` con `prompt_version` `v4` y `session_turn_completed` con `turn`, `history_turns`, `history_chars`, `memory_updated` y `changed_fields`, este solo con nombres de campo;
   - la consulta de extracción no contiene el texto de la estimación;
   - con `SESSION_MAX_TURNS` 2, la consulta del cuarto turno solo lleva los turnos 2 y 3.
-- [ ] 7.3 Implementar `app/services/session_service.py` con `run_turn` (decisión 5). Verificar que pasan los tests de 7.2, `ruff` y `mypy`.
+- [x] 7.3 Implementar `app/services/session_service.py` con `run_turn` (decisión 5). Verificar que pasan los tests de 7.2, `ruff` y `mypy`.
 
 ## 8. Endpoints, arranque y registro
 

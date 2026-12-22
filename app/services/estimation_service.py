@@ -6,7 +6,7 @@ devuelve la respuesta completa y `stream_estimate` la entrega por fragmentos; la
 mismo prompt y la misma clave de caché y registran las mismas métricas, nunca el contenido.
 """
 
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,7 +16,7 @@ from app.config import Settings, get_settings
 from app.prompts.loader import PromptLoader, render_estimation_prompt
 from app.schemas.estimation import EstimationRequest
 from app.services.llm_gateway import GatewayStream, LLMGateway
-from app.services.schemas import QueryError, QueryResult, result_metrics
+from app.services.schemas import ChatMessage, QueryError, QueryResult, result_metrics
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +59,25 @@ async def estimate(
     """
     settings = settings or get_settings()
     system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
-    result = await gateway.acomplete([{"role": "user", "content": user}], system=system)
+    return await query_estimation(
+        [{"role": "user", "content": user}], system=system, version=version, gateway=gateway
+    )
+
+
+async def query_estimation(
+    messages: Sequence[ChatMessage],
+    *,
+    system: str,
+    version: str,
+    gateway: LLMGateway,
+) -> EstimationOutcome | QueryError:
+    """Consulta una estimación con el prompt ya compuesto y registra sus métricas.
+
+    `messages` es la conversación completa: un único mensaje en una estimación sin sesión, o el
+    historial de la sesión seguido del mensaje nuevo. `version` es la de las plantillas con las
+    que se compuso el prompt; aquí solo se registra y se devuelve.
+    """
+    result = await gateway.acomplete(messages, system=system)
     return _complete(result, version=version, streaming=False)
 
 
