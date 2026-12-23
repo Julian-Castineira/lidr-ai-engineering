@@ -20,6 +20,7 @@ from app.prompts.loader import (
     PromptLoader,
     UnknownPromptVersionError,
     render_estimation_prompt,
+    render_memory_prompt,
     render_session_prompt,
 )
 from app.schemas.estimation import DetailLevel, EstimationRequest, OutputFormat, ProjectType
@@ -358,19 +359,15 @@ def test_worst_case_estimation_query_stays_under_the_price_threshold(settings: S
     assert settings.session_max_history_chars + len(user) + len(system) <= MAX_PROMPT_CHARS
 
 
-def test_worst_case_estimation_query_with_attachments_stays_under_the_price_threshold(
-    settings: Settings,
-) -> None:
-    """Decisión 18 del diseño de los adjuntos: el mensaje y sus adjuntos comparten presupuesto,
-    así que el peor caso solo añade el envoltorio del bloque, con el máximo de ficheros que la
-    configuración puede admitir."""
+def attachments_filling_the_budget(
+    settings: Settings, message: str
+) -> tuple[ExtractedAttachment, ...]:
+    """El máximo de ficheros que la configuración puede admitir, con el texto que le queda al
+    turno repartido entre ellos y el envoltorio más largo: nombre máximo y un PDF de 100 páginas."""
     budget = settings.estimation_max_transcription_chars
-    message = "a" * 100
     per_file = (budget - len(message)) // MAX_ATTACHMENT_FILES
     attachments = tuple(
         ExtractedAttachment(
-            # El nombre más largo que deja el saneado, y la fuente más larga: un PDF de 100
-            # páginas.
             filename=f"{index}".ljust(MAX_FILENAME_CHARS - len(".pdf"), "n") + ".pdf",
             type="pdf",
             pages=100,
@@ -381,8 +378,30 @@ def test_worst_case_estimation_query_with_attachments_stays_under_the_price_thre
         for index in range(MAX_ATTACHMENT_FILES)
     )
     assert len(message) + sum(attachment.chars for attachment in attachments) == budget
-
     assert all(len(attachment.filename) == MAX_FILENAME_CHARS for attachment in attachments)
+    return attachments
+
+
+def test_worst_case_extraction_query_stays_under_the_price_threshold(settings: Settings) -> None:
+    """La consulta de extracción no lleva historial: el system prompt, la memoria y el turno."""
+    message = "a" * 100
+    attachments = attachments_filling_the_budget(settings, message)
+
+    system, user = render_memory_prompt(memory_at_its_limits(), message, attachments=attachments)
+
+    assert user.count("<adjunto indice=") == MAX_ATTACHMENT_FILES
+    assert len(system) + len(user) < MAX_PROMPT_CHARS
+
+
+def test_worst_case_estimation_query_with_attachments_stays_under_the_price_threshold(
+    settings: Settings,
+) -> None:
+    """Decisión 18 del diseño de los adjuntos: el mensaje y sus adjuntos comparten presupuesto,
+    así que el peor caso solo añade el envoltorio del bloque, con el máximo de ficheros que la
+    configuración puede admitir."""
+    message = "a" * 100
+    attachments = attachments_filling_the_budget(settings, message)
+
     # El system prompt depende de los tres parámetros: se mide la combinación más larga.
     sizes = []
     for project_type, detail_level, output_format in itertools.product(

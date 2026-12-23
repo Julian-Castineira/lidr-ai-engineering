@@ -73,7 +73,7 @@ async def run_turn(
 
     estimation = outcome.result.content
     memory = await _updated_memory(
-        before.project_metadata, turn.transcript, estimation, gateway, settings, loader
+        before.project_metadata, turn, estimation, gateway, settings, loader
     )
     changed = changed_fields(before.project_metadata, memory)
     # Único punto de guardado del turno: mensaje tal como se envió, estimación y memoria.
@@ -97,19 +97,26 @@ async def run_turn(
 
 async def _updated_memory(
     current: ProjectMetadata,
-    message: str,
+    turn: TurnRequest,
     estimation: str,
     gateway: LLMGateway,
     settings: Settings,
     loader: PromptLoader | None,
 ) -> ProjectMetadata:
-    """Memoria tras el turno: los hechos del mensaje del usuario y, si falta, el nombre del título.
+    """Memoria tras el turno: los hechos del mensaje y de sus adjuntos y, si falta, el nombre
+    del título.
 
-    La extracción recibe el texto del usuario, no el mensaje renderizado ni la estimación. De la
-    estimación solo se usa el título, después de aplicar lo que diga el usuario.
+    La extracción recibe el texto del usuario y el de sus documentos, no el mensaje renderizado
+    ni la estimación. De la estimación solo se usa el título, después de aplicar lo que diga
+    el usuario.
     """
     update = await extract_update(
-        current, message, gateway=gateway, settings=settings, loader=loader
+        current,
+        turn.transcript,
+        attachments=turn.attachments,
+        gateway=gateway,
+        settings=settings,
+        loader=loader,
     )
     memory = current if update is None else merge(current, update)
     return with_title_name(memory, estimation)

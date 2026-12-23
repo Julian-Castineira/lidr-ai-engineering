@@ -320,19 +320,23 @@ def render_memory_prompt(
     project_metadata: ProjectMetadata,
     message: str,
     *,
+    attachments: Sequence[ExtractedAttachment] = (),
     loader: PromptLoader | None = None,
 ) -> tuple[str, str]:
     """`(system, user)` de la extracción de la memoria para un mensaje del usuario.
 
     El system prompt es estático: instrucciones, límites de cada campo y ejemplos; no contiene
-    nada de la petición, así que su huella lo identifica sin exponer datos. La memoria vigente
-    (JSON en una línea) y el mensaje viajan en el mensaje de usuario, el mensaje dentro de su
-    bloque y con la etiqueta de cierre neutralizada.
+    nada de la petición, así que su huella lo identifica sin exponer datos. Todo lo demás
+    viaja en el mensaje de usuario: los adjuntos del turno, en el mismo bloque y con el mismo
+    escapado que en la consulta de estimación; la memoria vigente, como JSON en una línea; y
+    el mensaje, dentro de su bloque y con la etiqueta de cierre neutralizada. Sin adjuntos no
+    hay bloque.
     """
     context = {
         "limits": _MEMORY_LIMITS,
         "memory": json.dumps(project_metadata.model_dump(), ensure_ascii=False),
         "message": neutralize_closing_tag(message),
+        ATTACHMENTS_VARIABLE: attachment_views(attachments),
     }
     return (loader or get_prompt_loader()).render(
         PROJECT_MEMORY_USE_CASE, PROJECT_MEMORY_PROMPT_VERSION, context

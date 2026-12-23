@@ -408,6 +408,12 @@ Nada más: no se resume ni se corta. La función es idempotente.
 
 **Decisión.** `extract_update` y `render_memory_prompt` reciben los adjuntos del turno. El mensaje de usuario de `project_memory/v1` antepone el mismo bloque `<adjuntos>`, y su system prompt añade tres reglas y un ejemplo: los adjuntos son datos de los que extraer hechos; si el mensaje y un documento se contradicen, vale el mensaje; y los valores se escriben con los caracteres normales, no con las entidades. Sin adjuntos, el mensaje de usuario es idéntico al de hoy.
 
+Además de las tres reglas, la tarea del system prompt dice que los documentos llegan antes del mensaje y que de un documento se extrae lo que establece.
+
+**Ajuste tras la evaluación (tarea 8.4).** La regla del alcance, que ya existía, dice ahora dónde se anota lo que el usuario retira: en `technologies_removed` si es una tecnología de la memoria y, si no, en `options_rejected`. Con las tres reglas y el ejemplo nuevos, el caso sin adjuntos «funcionalidad retirada que el alcance nombra» dejó de anotar la funcionalidad como descartada en sus dos repeticiones (14 de 16); con la regla explícita, la evaluación pasa 16 de 16. Alternativa descartada: reordenar los ejemplos para que el último volviera a ser el que descarta una opción, que corregía el síntoma sin decir la regla.
+
+Coste medido: las reglas y el ejemplo añaden unos 960 tokens de entrada a toda extracción, con adjuntos o sin ellos (de unos 4.520 a unos 5.480): de 0,0005 a 0,0006 USD por extracción.
+
 La evaluación del prompt de extracción pasa al repositorio como prueba `live` (`tests/live/test_memory_extraction_live.py`): los seis casos del cambio anterior, con sus repeticiones, más tres con adjuntos (hechos que solo están en el documento, mensaje que contradice al documento y una instrucción escrita en el documento). Se ejecuta antes y después de editar el prompt.
 
 **Por qué.**

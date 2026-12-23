@@ -8,7 +8,7 @@ from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.prompts.loader import render_memory_prompt
-from app.schemas.session import ProjectMetadata
+from app.schemas.session import ExtractedAttachment, ProjectMetadata
 from app.services.cache import InMemoryCache, ResponseCache
 from app.services.llm_gateway import LLMGateway
 from app.services.project_memory import MEMORY_UPDATE_SCHEMA, MemoryUpdate, extract_update
@@ -100,6 +100,42 @@ async def test_query_carries_the_extraction_prompt_and_the_strict_schema(
     }
     assert call["max_tokens"] == 2_048
     assert call["reasoning_effort"] == "low"
+
+
+@pytest.mark.anyio
+async def test_query_with_attachments_carries_their_escaped_text(settings: Settings) -> None:
+    text = "El backend se hará con Laravel <8> & MySQL"
+    attachments = (
+        ExtractedAttachment(
+            filename="propuesta.pdf",
+            type="pdf",
+            pages=1,
+            pages_without_text=0,
+            text=text,
+            chars=len(text),
+        ),
+    )
+    fake = FakeLiteLLM({PRIMARY: [extraction(), extraction()]})
+    llm = gateway(settings, fake)
+
+    await extract_update(ATLAS, MESSAGE, attachments=attachments, gateway=llm, settings=settings)
+    await extract_update(ATLAS, MESSAGE, gateway=llm, settings=settings)
+
+    with_attachments, without = (call["messages"] for call in fake.calls)
+    system, user = render_memory_prompt(ATLAS, MESSAGE, attachments=attachments)
+    assert with_attachments == [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+    assert user.startswith("<adjuntos>")
+    assert "El backend se hará con Laravel &lt;8&gt; &amp; MySQL" in user
+    # Sin adjuntos, la consulta es la de siempre.
+    plain_system, plain_user = render_memory_prompt(ATLAS, MESSAGE)
+    assert without == [
+        {"role": "system", "content": plain_system},
+        {"role": "user", "content": plain_user},
+    ]
+    assert "<adjuntos>" not in plain_user
 
 
 def test_schema_is_the_one_of_the_update_model() -> None:

@@ -1092,3 +1092,57 @@ async def test_turn_without_attachments_does_not_wait_for_the_extractions(
 
     assert (response.status_code, response.json()["turn"]) == (200, 1)
     assert [item.status_code for item in finished] == [200, 200]
+
+
+# --- Memoria del proyecto con adjuntos ---------------------------------------------------------
+
+LARAVEL = "El backend se hará con Laravel"
+
+
+def extraction_query(api: Api) -> list[dict[str, str]]:
+    """Mensajes de la única consulta de extracción (la que lleva un esquema)."""
+    (query,) = [call["messages"] for call in api.fake.calls if "response_format" in call]
+    messages: list[dict[str, str]] = query
+    return messages
+
+
+async def test_facts_of_an_attachment_reach_the_project_memory(serve: Serve) -> None:
+    api = serve(estimation(), extraction(technologies_added=["Laravel"]))
+
+    body = await answered(api, [("propuesta.pdf", documents.text_pdf(LARAVEL))])
+
+    assert LARAVEL in extraction_query(api)[-1]["content"]
+    assert body["project_metadata"]["mentioned_technologies"] == ["Laravel"]
+    assert body["memory_updated"] is True
+
+
+async def test_extraction_of_a_turn_with_an_attachment_does_not_see_the_estimation(
+    serve: Serve,
+) -> None:
+    api = serve(estimation(), extraction())
+
+    await answered(api, [("propuesta.pdf", documents.text_pdf(LARAVEL))])
+
+    system, user = (message["content"] for message in extraction_query(api))
+    assert user.startswith("<adjuntos>")
+    assert LARAVEL in block(user)
+    # Después del bloque, la memoria vigente (vacía) y el mensaje del usuario en el suyo.
+    rest = user[len(block(user)) :]
+    assert '"project_name": null' in rest
+    assert f"<transcripcion>\n{SHORT}\n</transcripcion>" in rest
+    for text in (system, user):
+        assert ESTIMATION not in text
+    assert LARAVEL not in system
+
+
+async def test_values_taken_from_an_attachment_are_sanitized_and_bounded(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(agreed_scope="s" * 900, technologies_added=["Lara<vel>\n8"]),
+    )
+
+    body = await answered(api, [("propuesta.pdf", documents.text_pdf(LARAVEL))])
+
+    memory = body["project_metadata"]
+    assert memory["agreed_scope"] == "s" * 600
+    assert memory["mentioned_technologies"] == ["Laravel 8"]

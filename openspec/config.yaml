@@ -30,7 +30,8 @@ context: |
   (app/services/sessions.py, tras el protocolo SessionStore: un solo worker, caducidad
   SESSION_TTL_S y máximo SESSION_MAX_SESSIONS) con ventana deslizante (SESSION_MAX_TURNS
   turnos y SESSION_MAX_HISTORY_CHARS caracteres). Memoria del proyecto (project_metadata,
-  app/services/project_memory.py): el LLM extrae un delta con salida estructurada y el código
+  app/services/project_memory.py): el LLM extrae un delta con salida estructurada, del mensaje
+  del usuario y del texto de sus adjuntos, y el código
   lo fusiona de forma determinista; app/services/session_service.py orquesta el turno con un
   único punto de guardado. Adjuntos (app/services/attachments.py, sin importar FastAPI):
   extracción local del texto con pypdf y python-docx, en un hilo y con dos extracciones a la

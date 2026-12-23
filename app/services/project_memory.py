@@ -5,9 +5,10 @@ puro que sanea cada texto, aplica los límites y resuelve las rectificaciones. A
 puede probar sin red y dos proveedores que clasifican distinto un mismo mensaje («descartamos
 Rails» como tecnología retirada o como opción rechazada) dejan la misma memoria.
 
-Los hechos proceden de los mensajes del usuario. De la estimación solo se toma el nombre de su
-título, y solo cuando el proyecto aún no tiene nombre (`with_title_name`): un supuesto del modelo
-que entrara en la memoria volvería a él en el turno siguiente como hecho acordado.
+Los hechos proceden de los mensajes del usuario y de los documentos que adjunta. De la
+estimación solo se toma el nombre de su título, y solo cuando el proyecto aún no tiene nombre
+(`with_title_name`): un supuesto del modelo que entrara en la memoria volvería a él en el turno
+siguiente como hecho acordado.
 
 La extracción (`extract_update`) es la única función que consulta al LLM. Es tolerante a fallos:
 la memoria es una ayuda, y una estimación ya obtenida no debe perderse por ella.
@@ -15,7 +16,7 @@ la memoria es una ayuda, y una estimación ya obtenida no debe perderse por ella
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
 import structlog
@@ -34,6 +35,7 @@ from app.schemas.session import (
     MAX_TECHNOLOGIES,
     MAX_TECHNOLOGY_CHARS,
     MIN_TEAM_SIZE,
+    ExtractedAttachment,
     ProjectMetadata,
 )
 from app.services.llm_gateway import LLMGateway
@@ -110,14 +112,16 @@ async def extract_update(
     current: ProjectMetadata,
     message: str,
     *,
+    attachments: Sequence[ExtractedAttachment] = (),
     gateway: LLMGateway,
     settings: Settings | None = None,
     loader: PromptLoader | None = None,
 ) -> MemoryUpdate | None:
-    """Pregunta al LLM qué cambios introduce `message` en la memoria `current`.
+    """Pregunta al LLM qué cambios introducen `message` y sus adjuntos en la memoria `current`.
 
-    El modelo recibe solo la memoria vigente y el mensaje del usuario, nunca la estimación. La
-    consulta pasa por la pasarela: reintentos, respaldo y caché, con el esquema en la clave.
+    El modelo recibe solo la memoria vigente, el mensaje del usuario y el texto de los
+    documentos que adjunta, nunca la estimación. La consulta pasa por la pasarela: reintentos,
+    respaldo y caché, con el esquema en la clave.
 
     Devuelve `None`, sin lanzar, si la extracción falla: error del proveedor o negativa
     (`provider_error`), salida cortada por el límite de tokens (`truncated`) o salida que no
@@ -125,7 +129,7 @@ async def extract_update(
     memoria, el mensaje ni la salida del modelo.
     """
     settings = settings or get_settings()
-    system, user = render_memory_prompt(current, message, loader=loader)
+    system, user = render_memory_prompt(current, message, attachments=attachments, loader=loader)
     result = await gateway.acomplete(
         [{"role": "user", "content": user}],
         system=system,

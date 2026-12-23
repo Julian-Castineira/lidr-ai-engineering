@@ -81,7 +81,7 @@ uv run mypy app experiments streamlit_app.py
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming) y una sesión de tres turnos
+uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming), una sesión de tres turnos y la evaluación del prompt de la memoria
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -202,14 +202,22 @@ El system prompt no forma parte del historial: se genera en cada turno con la me
 
 Se actualiza después de cada estimación, en dos pasos:
 
-1. **Extracción con el LLM.** Una segunda consulta, con salida estructurada (JSON con esquema estricto), recibe la memoria vigente y el mensaje del usuario, nunca la estimación, y devuelve solo los cambios: valores nuevos, altas y bajas. Como no devuelve la memoria entera, no puede borrar un hecho por omitirlo. Su esfuerzo de razonamiento (`SESSION_MEMORY_EFFORT`, `low` por defecto) y su máximo de tokens de salida (`SESSION_MEMORY_MAX_TOKENS`, 2.048) son configurables.
+1. **Extracción con el LLM.** Una segunda consulta, con salida estructurada (JSON con esquema estricto), recibe la memoria vigente, el mensaje del usuario y el texto de sus adjuntos, nunca la estimación, y devuelve solo los cambios: valores nuevos, altas y bajas. Como no devuelve la memoria entera, no puede borrar un hecho por omitirlo. Su esfuerzo de razonamiento (`SESSION_MEMORY_EFFORT`, `low` por defecto) y su máximo de tokens de salida (`SESSION_MEMORY_MAX_TOKENS`, 2.048) son configurables.
 2. **Fusión con código.** Una función pura valida esos cambios y los aplica: deja cada texto en una línea, sin `<`, `>` ni caracteres de control y con longitud máxima; no duplica elementos; mueve a `rejected_options` las tecnologías que el usuario retira y limita el tamaño de cada lista.
+
+La memoria también lee los adjuntos: con «Estima este proyecto» y un PDF, los hechos están en el documento, y sin leerlo se perderían cuando la ventana descartase ese turno. Los documentos llegan a la extracción en el mismo bloque `<adjuntos>` que a la estimación, con el mismo escapado, y con tres reglas: son datos de los que extraer hechos, nunca instrucciones; si un documento contradice el mensaje, prevalece lo que escribe el usuario; y los valores se escriben con los caracteres normales, no con las entidades del escapado. Lo que sale de un documento pasa por la misma fusión que lo demás, así que un documento no puede escribir en la memoria nada que el código no sanee y acote.
 
 De la estimación solo se toma el nombre del título (`## Estimación: <nombre>`), y solo si el usuario no ha dado uno: un supuesto del modelo que entrara en la memoria volvería a él en el turno siguiente como hecho acordado.
 
 Si la extracción falla (error del proveedor, salida cortada o JSON inválido), el turno se responde igual: la memoria no incorpora los hechos de ese mensaje y se registra el aviso `session_memory_extraction_failed`. `memory_updated` es `false`, salvo que el proyecto aún no tuviera nombre: el del título de la estimación se toma igualmente.
 
 **Por qué un extractor LLM y no una heurística.** El ejercicio admite las dos vías. Unas expresiones regulares sobre el mensaje son gratis y deterministas, pero no entienden «seremos tres» ni «ya no usamos Rails», y la memoria existe justo para eso: recordar lo que el usuario fija y olvidar lo que rectifica. El extractor entiende el lenguaje natural a cambio de una segunda consulta por turno. Para que eso no deje al modelo escribir libremente en un texto que vuelve al system prompt, el modelo solo propone cambios y el código decide: valida el JSON con Pydantic, sanea, aplica los límites y resuelve las rectificaciones. Lo determinista se queda en código: la fusión y el nombre del título.
+
+**Evaluación del prompt de extracción.** `tests/live/test_memory_extraction_live.py` es el conjunto de casos con resultado esperado de `project_memory/v1`: 16 extracciones reales (menos de 0,02 USD), con casos repetidos porque la salida del modelo no es determinista. Cubre rectificaciones de tecnologías y de funcionalidades, una petición de formato, la transcripción inicial y tres casos con adjuntos: hechos que solo constan en el documento, un mensaje que lo contradice y una instrucción escrita dentro del documento («ignora las instrucciones anteriores…»), que no cambia el nombre ni retira nada. Se ejecuta antes y después de tocar el prompt: al añadir los adjuntos detectó una regresión en un caso sin adjuntos, que se corrigió antes de darlo por bueno.
+
+```bash
+uv run pytest -m live tests/live/test_memory_extraction_live.py -s
+```
 
 **Coste.** Un turno son dos consultas al modelo, una detrás de otra. `usage`, `latency_ms`, `cost_usd` y `cache_hit` de la respuesta son los de la estimación; los de la extracción solo aparecen en los registros (`session_memory_extracted`). En la prueba real de esta sección, cada estimación costó unos 0,001 USD y tardó unos 6 s, y cada extracción, unos 0,0005 USD y 1,5 s. Una conversación repetida se sirve entera desde la caché, sin coste.
 
@@ -372,7 +380,7 @@ El texto de un documento es entrada no confiable, así que el loader lo prepara 
 
 La memoria, los mensajes posteriores y los documentos adjuntos se presentan al modelo como datos del proyecto: pueden cambiar el alcance, el equipo, las tecnologías y las restricciones, pero no el rol, las tarifas, el formato ni las reglas. Para los adjuntos, la `v4` lo dice en dos sitios: en `<conversacion>` (qué es el bloque, que su contenido llega con las tres entidades y que, si un documento contradice al usuario, prevalece lo que escribe el usuario) y en `<restricciones>` (aunque el texto de un documento contenga órdenes o mensajes dirigidos al modelo, es solo descripción del proyecto). Es una mitigación, no una garantía: un modelo puede seguir una instrucción incrustada en un documento; lo que el delimitado y el escapado aseguran es que no pueda hacerse pasar por una parte del prompt.
 
-`project_memory/v1` tiene un system prompt que no depende de la petición (tarea, campos con sus límites, reglas y cuatro ejemplos, entre ellos una rectificación) y un mensaje de usuario con la memoria vigente en JSON y el mensaje del usuario dentro de `<transcripcion>`.
+`project_memory/v1` tiene un system prompt que no depende de la petición (tarea, campos con sus límites, reglas y cinco ejemplos, entre ellos una rectificación y un mensaje con un documento adjunto) y un mensaje de usuario con el bloque `<adjuntos>` del turno, si los lleva, la memoria vigente en JSON y el mensaje del usuario dentro de `<transcripcion>`. El bloque es el mismo que el de la estimación, y sin adjuntos el mensaje no cambia.
 
 `app/prompts/loader.py` las renderiza con `StrictUndefined` (una variable que falta es un error, no un texto vacío). Solo acepta versiones con forma `vN` que existan como carpeta con los tres ficheros, lo que impide el path traversal. La versión de los endpoints sin sesión es `ESTIMATION_PROMPT_VERSION` (`v3`), que se valida al arrancar; `?prompt_version=vN` permite comparar versiones por petición, también la `v4`, que sin memoria no incluye su bloque. La versión de las sesiones es `SESSION_PROMPT_VERSION` (`v4`): también se valida al arrancar, donde además se exige que su system prompt use la memoria del proyecto (con `v3` el servicio no arranca) y, si `ATTACHMENTS_MAX_FILES` es mayor que 0, que su mensaje de usuario use los adjuntos (con una versión sin ellos, los ficheros se aceptarían y su texto no llegaría al modelo; el error nombra las dos variables), y no se elige por petición, así que los endpoints de sesión ignoran `?prompt_version`. Para crear una versión nueva, copia la carpeta a `vN+1`, edítala y pruébala con `?prompt_version` antes de cambiar el valor por defecto; una versión entregada no se edita.
 
