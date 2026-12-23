@@ -279,11 +279,18 @@ def test_startup_fails_with_unknown_session_prompt_version(
     assert "v3, v4" in message
 
 
-def write_templates(root: Path, use_case: str, version: str, system: str) -> None:
+USER_WITH_ATTACHMENTS = "{% if attachments %}Adjuntos.{% endif %}{{ transcription }}"
+USER_WITHOUT_ATTACHMENTS = "{{ transcription }}"
+SYSTEM_WITH_MEMORY = "{% if project_metadata %}Memoria.{% endif %}"
+
+
+def write_templates(
+    root: Path, use_case: str, version: str, system: str, user: str = USER_WITH_ATTACHMENTS
+) -> None:
     folder = root / use_case / version
     folder.mkdir(parents=True)
     (folder / "system.j2").write_text(system, encoding="utf-8")
-    (folder / "user.j2").write_text("{{ transcription }}", encoding="utf-8")
+    (folder / "user.j2").write_text(user, encoding="utf-8")
     (folder / "examples.j2").write_text("", encoding="utf-8")
 
 
@@ -295,6 +302,59 @@ def test_startup_accepts_any_session_version_whose_templates_use_the_memory(
     write_templates(tmp_path, "project_memory", "v1", "Extrae los hechos.")
     use_settings(lambda: make_settings(ANTHROPIC_API_KEY=FAKE_KEY, SESSION_PROMPT_VERSION="v7"))
     app.dependency_overrides[get_prompt_loader] = lambda: PromptLoader(tmp_path)
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+
+
+def session_templates_without_attachments(root: Path) -> None:
+    write_templates(root, "estimation", "v3", "Sistema sin memoria.")
+    write_templates(root, "estimation", "v7", SYSTEM_WITH_MEMORY, USER_WITHOUT_ATTACHMENTS)
+    write_templates(root, "project_memory", "v1", "Extrae los hechos.")
+
+
+def test_startup_fails_when_the_session_templates_do_not_use_the_attachments(
+    use_settings: Callable[[Callable[[], Settings]], None], tmp_path: Path
+) -> None:
+    # Con esa versión, los turnos aceptarían ficheros, los validarían y no llegarían al modelo.
+    session_templates_without_attachments(tmp_path)
+    use_settings(
+        lambda: make_settings(
+            ANTHROPIC_API_KEY=FAKE_KEY, SESSION_PROMPT_VERSION="v7", ATTACHMENTS_MAX_FILES="3"
+        )
+    )
+    app.dependency_overrides[get_prompt_loader] = lambda: PromptLoader(tmp_path)
+
+    with pytest.raises(RuntimeError) as exc_info, TestClient(app):
+        pass
+
+    message = str(exc_info.value)
+    assert "SESSION_PROMPT_VERSION" in message
+    assert "ATTACHMENTS_MAX_FILES" in message
+    assert "v7" in message
+
+
+def test_startup_accepts_session_templates_without_attachments_when_they_are_disabled(
+    use_settings: Callable[[Callable[[], Settings]], None], tmp_path: Path
+) -> None:
+    session_templates_without_attachments(tmp_path)
+    use_settings(
+        lambda: make_settings(
+            ANTHROPIC_API_KEY=FAKE_KEY, SESSION_PROMPT_VERSION="v7", ATTACHMENTS_MAX_FILES="0"
+        )
+    )
+    app.dependency_overrides[get_prompt_loader] = lambda: PromptLoader(tmp_path)
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+
+
+def test_startup_accepts_the_real_templates_with_the_default_attachment_limits(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    settings = make_settings(ANTHROPIC_API_KEY=FAKE_KEY)
+    assert settings.attachments_max_files > 0
+    use_settings(lambda: settings)
 
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200

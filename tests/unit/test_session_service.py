@@ -8,7 +8,7 @@ from structlog.testing import capture_logs
 from app.config import Settings
 from app.prompts.loader import render_memory_prompt
 from app.schemas.estimation import DetailLevel, OutputFormat, ProjectType
-from app.schemas.session import ProjectMetadata, TurnRequest
+from app.schemas.session import ExtractedAttachment, ProjectMetadata, TurnRequest
 from app.services.cache import InMemoryCache, ResponseCache
 from app.services.llm_gateway import LLMGateway
 from app.services.project_memory import MemoryUpdate
@@ -66,14 +66,38 @@ def extraction(**facts: Any) -> Any:
 
 
 def turn(
-    text: str = TRANSCRIPT, output_format: OutputFormat = OutputFormat.LINE_ITEMS
+    text: str = TRANSCRIPT,
+    output_format: OutputFormat = OutputFormat.LINE_ITEMS,
+    attachments: tuple[ExtractedAttachment, ...] = (),
 ) -> TurnRequest:
     return TurnRequest(
         transcript=text,
         project_type=ProjectType.WEB_SAAS,
         detail_level=DetailLevel.MEDIUM,
         output_format=output_format,
+        attachments=attachments,
     )
+
+
+PROPOSAL_TEXT = "Integración con el ERP Hermes & <SAP>"
+PROPOSAL = ExtractedAttachment(
+    filename="propuesta.pdf",
+    type="pdf",
+    pages=2,
+    pages_without_text=0,
+    text=PROPOSAL_TEXT,
+    chars=len(PROPOSAL_TEXT) + 10,
+)
+PROPOSAL_BLOCK = (
+    "<adjuntos>\n"
+    '<adjunto indice="1">\n'
+    "<fuente>propuesta.pdf (PDF, 2 páginas)</fuente>\n"
+    "<contenido>\n"
+    "Integración con el ERP Hermes &amp; &lt;SAP&gt;\n"
+    "</contenido>\n"
+    "</adjunto>\n"
+    "</adjuntos>"
+)
 
 
 class Conversation:
@@ -186,6 +210,39 @@ async def test_second_turn_carries_the_history_and_the_memory(settings: Settings
     assert "- Tecnologías: React, Django" in system["content"]
     assert chat.session.state().turn_count == 2
     assert len(chat.session.messages()) == 4
+
+
+@pytest.mark.anyio
+async def test_attachments_travel_in_the_user_message_and_stay_in_the_history(
+    settings: Settings,
+) -> None:
+    chat = Conversation(
+        settings,
+        estimation(),
+        extraction(**ATLAS_FACTS),
+        estimation(SECOND_ESTIMATION),
+        extraction(),
+    )
+
+    await chat.play(turn(attachments=(PROPOSAL,)))
+
+    # La consulta de estimación lleva el bloque al principio de su mensaje de usuario.
+    system, user = chat.sent(0)
+    assert user["content"].startswith(PROPOSAL_BLOCK + "\n\nEstima el proyecto descrito en los")
+    assert f"<transcripcion>\n{TRANSCRIPT}\n</transcripcion>" in user["content"]
+    assert "Hermes" not in system["content"]
+    # El historial guarda el mensaje tal como se envió, con su bloque.
+    stored_user, stored_answer = chat.session.messages()
+    assert stored_user == {"role": "user", "content": user["content"]}
+    assert stored_answer == {"role": "assistant", "content": ESTIMATION}
+
+    await chat.play(turn("Seremos tres personas"))
+
+    # El turno siguiente lo reenvía tal cual, y su propio mensaje no lleva adjuntos.
+    _, first_user, _, new_user = chat.sent(2)
+    assert first_user == user
+    assert "<adjuntos>" not in new_user["content"]
+    assert new_user["content"].startswith(FOLLOW_UP_INTRO)
 
 
 @pytest.mark.anyio

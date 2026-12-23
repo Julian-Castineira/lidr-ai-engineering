@@ -1,5 +1,22 @@
-{% if follow_up %}
+{% if attachments %}
+<adjuntos>
+{% for attachment in attachments %}
+<adjunto indice="{{ attachment.index }}">
+<fuente>{{ attachment.source }}</fuente>
+<contenido>
+{{ attachment.content }}
+</contenido>
+</adjunto>
+{% endfor %}
+</adjuntos>
+
+{% endif %}
+{% if follow_up and attachments %}
+El usuario envía un mensaje nuevo sobre el mismo proyecto, con los documentos adjuntos de arriba. Tenlos en cuenta y devuelve la estimación completa y actualizada, terminada con la línea `**Cambios:**`:
+{% elif follow_up %}
 El usuario envía un mensaje nuevo sobre el mismo proyecto. Tenlo en cuenta y devuelve la estimación completa y actualizada, terminada con la línea `**Cambios:**`:
+{% elif attachments %}
+Estima el proyecto descrito en los documentos adjuntos de arriba y en este mensaje del usuario:
 {% else %}
 Estima el proyecto descrito en esta transcripción de reunión:
 {% endif %}

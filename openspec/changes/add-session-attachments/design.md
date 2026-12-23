@@ -97,7 +97,7 @@ services/session_service.py       run_turn pasa los adjuntos al render y a la me
 
 **Por qué.**
 
-- El peor caso de una consulta ya estaba ajustado al umbral de precio: 174.633 caracteres de 180.000. Con un único presupuesto por turno, el peor caso con adjuntos solo añade el envoltorio del bloque: unos 176.500 caracteres (decisión 18).
+- El peor caso de una consulta ya estaba ajustado al umbral de precio: 174.633 caracteres de 180.000. Con un único presupuesto por turno, el peor caso con adjuntos solo añade el envoltorio del bloque y las reglas nuevas del system prompt: 176.391 caracteres (decisión 18).
 - Con un presupuesto aparte de 120.000 caracteres, un solo turno mediría 180.000. Como el historial conserva siempre el turno más reciente aunque supere su presupuesto, la consulta siguiente pasaría de 250.000 caracteres: unos 116.000 tokens, en el tramo alto.
 - Contar el texto ya escapado hace que el límite sea el de lo que realmente se envía: un documento lleno de `<` ocupa cuatro veces más.
 
@@ -450,7 +450,7 @@ La evaluación del prompt de extracción pasa al repositorio como prueba `live` 
 
 Sin el prefijo `LLM_`, como las demás variables de la aplicación. Las cuatro últimas, mayores que 0.
 
-**Peor caso de la consulta de estimación**, con los valores por defecto y el máximo admisible de 5 ficheros: 100.000 caracteres de historial, 60.000 entre el mensaje y los adjuntos, unos 1.000 del envoltorio del bloque (unos 200 por adjunto, con nombres de 100 caracteres) y unos 15.500 entre el system prompt, con las reglas nuevas y la memoria llena, y la frase y las etiquetas del mensaje. Unos 176.500 en total, frente a 174.633. Es una estimación: la cifra exacta la fija el test con las plantillas definitivas.
+**Peor caso de la consulta de estimación**, con los valores por defecto y el máximo admisible de 5 ficheros: 100.000 caracteres de historial, 60.000 entre el mensaje y los adjuntos, unos 1.000 del envoltorio del bloque (unos 200 por adjunto, con nombres de 100 caracteres) y unos 15.500 entre el system prompt, con las reglas nuevas y la memoria llena, y la frase y las etiquetas del mensaje. Unos 176.500 en total, frente a 174.633. Era la estimación previa; con las plantillas definitivas, el test mide **176.391 caracteres** en la combinación de parámetros con el system prompt más largo (`internal_tool`, `phases_table`, `detailed`): 100.000 de historial, 15.155 de system prompt y 61.236 de mensaje. Sin adjuntos, esa misma combinación da 175.352. El test recorre todas las combinaciones de parámetros, porque la de los valores por defecto no es la más larga.
 
 - Con 2,16 caracteres por token, son unos 82.000 tokens.
 - Sigue en el tramo base mientras el texto no baje de 1,77 caracteres por token.

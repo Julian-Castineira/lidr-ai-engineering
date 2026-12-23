@@ -84,7 +84,7 @@
 
 ## 5. Plantillas `estimation/v4` con adjuntos
 
-- [ ] 5.1 Antes de tocar las plantillas, añadir a `tests/unit/prompts/test_estimation_v4.py` dos tests que fijan con su texto literal el mensaje de usuario actual del primer turno y el de un turno posterior, y verificar que pasan. En ese fichero, la función auxiliar `render`, que monta el contexto a mano, pasa también la variable de los adjuntos, vacía por defecto. Después, escribir los tests de los adjuntos y verificar que fallan:
+- [x] 5.1 Antes de tocar las plantillas, añadir a `tests/unit/prompts/test_estimation_v4.py` dos tests que fijan con su texto literal el mensaje de usuario actual del primer turno y el de un turno posterior, y verificar que pasan. En ese fichero, la función auxiliar `render`, que monta el contexto a mano, pasa también la variable de los adjuntos, vacía por defecto. Después, escribir los tests de los adjuntos y verificar que fallan:
   - `test_estimation_v4.py`: los siete escenarios de «Bloque de adjuntos en el mensaje de usuario»; el mensaje de un turno con un PDF de 2 páginas se compara entero con el texto de la decisión 13; la fuente de un PDF de una página dice `1 página`;
   - con adjuntos, la frase menciona los documentos en el primer turno y en los siguientes, y en estos sigue pidiendo la estimación completa terminada con `**Cambios:**`;
   - los cinco escenarios de «Contenido de los adjuntos escapado»; el loader escapa el texto y vuelve a sanear el nombre aunque el `ExtractedAttachment` los traiga sin sanear;
@@ -93,17 +93,18 @@
   - `tests/unit/prompts/test_session_prompts.py`: el evento `prompt_rendered` no contiene nombres ni texto de los adjuntos, y `system_sha256` es el mismo con y sin ellos;
   - presupuesto, en ese mismo fichero: con los valores por defecto, la memoria en sus límites, el máximo admisible de ficheros con nombres de 100 caracteres y un mensaje y unos adjuntos que agotan el presupuesto de texto, el historial más el system prompt más el mensaje no superan 180.000 caracteres;
   - `tests/unit/test_session_service.py`: en un turno con adjuntos, la consulta de estimación lleva el bloque en su mensaje de usuario, el historial guarda ese mensaje con su bloque y el turno siguiente lo reenvía tal cual.
-- [ ] 5.2 Editar `app/prompts/estimation/v4/user.j2` y `system.j2` (decisiones 13 y 14) y ampliar el contexto de `app/prompts/loader.py` con los adjuntos del turno, también vacíos en la estimación sin sesión, porque las plantillas usan `StrictUndefined`. Verificar que:
+- [x] 5.2 Editar `app/prompts/estimation/v4/user.j2` y `system.j2` (decisiones 13 y 14) y ampliar el contexto de `app/prompts/loader.py` con los adjuntos del turno, también vacíos en la estimación sin sesión, porque las plantillas usan `StrictUndefined`. Verificar que:
   - pasan los tests de 5.1, incluidos los dos de texto literal, sin cambiarlos;
   - `test_conversation_section_has_its_five_rules` se actualiza al número nuevo de reglas, y es la única aserción existente que cambia;
   - `test_sections_inherited_from_v3_are_identical` y la huella de la `v3` (`test_v3_system_prompt_is_frozen`) siguen en verde sin cambios.
-- [ ] 5.3 Escribir en `tests/unit/test_app.py` los tests de la comprobación de arranque y verificar que fallan. La función auxiliar `write_templates` pasa a escribir por defecto un `user.j2` que usa los adjuntos, para que los tests existentes conserven su sentido:
+- [x] 5.3 Escribir en `tests/unit/test_app.py` los tests de la comprobación de arranque y verificar que fallan. La función auxiliar `write_templates` pasa a escribir por defecto un `user.j2` que usa los adjuntos, para que los tests existentes conserven su sentido:
   - con una versión de sesiones que usa la memoria y cuyo `user.j2` no usa los adjuntos, y `ATTACHMENTS_MAX_FILES` 3, el arranque falla con un error que nombra `SESSION_PROMPT_VERSION` y `ATTACHMENTS_MAX_FILES`;
   - con esa misma versión y `ATTACHMENTS_MAX_FILES` 0, el servicio arranca;
   - con las plantillas reales y los valores por defecto, el servicio arranca.
-- [ ] 5.4 Ampliar `_check_session_prompts` en `app/main.py` con esa comprobación (decisión 21). Verificar que pasan los tests de 5.3 y el resto de `tests/unit/test_app.py`.
-- [ ] 5.5 Anotar bajo esta tarea la cifra real del peor caso que mide el test de presupuesto. Si difiere de la estimada (unos 176.500 caracteres), actualizar la decisión 18 del diseño y el apartado «Umbral de precio» de la propuesta.
-- [ ] 5.6 Actualizar en el README la sección «Plantillas de prompts»: el bloque `<adjuntos>` de la `v4`, el escapado y el nombre saneado, las reglas que tratan los adjuntos como datos y la comprobación de arranque. Verificar que lo descrito coincide con los tests de 5.1 y 5.3.
+- [x] 5.4 Ampliar `_check_session_prompts` en `app/main.py` con esa comprobación (decisión 21). Verificar que pasan los tests de 5.3 y el resto de `tests/unit/test_app.py`.
+- [x] 5.5 Anotar bajo esta tarea la cifra real del peor caso que mide el test de presupuesto. Si difiere de la estimada (unos 176.500 caracteres), actualizar la decisión 18 del diseño y el apartado «Umbral de precio» de la propuesta.
+  - Cifra medida (23-12-2026, valores por defecto, 5 ficheros con nombres de 100 caracteres, memoria en sus límites): **176.391 caracteres** de 180.000, con la combinación más larga del system prompt (`internal_tool`, `phases_table`, `detailed`): 100.000 de historial, 15.155 de system prompt y 61.236 de mensaje (60.000 de texto y 1.236 de envoltorio, frase y etiquetas). Sin adjuntos, la misma combinación da 175.352: las reglas nuevas del system prompt añaden 719 caracteres a los 174.633 anteriores. El test recorre las 27 combinaciones de parámetros, porque la de sus valores por defecto no es la más larga (176.275).
+- [x] 5.6 Actualizar en el README la sección «Plantillas de prompts»: el bloque `<adjuntos>` de la `v4`, el escapado y el nombre saneado, las reglas que tratan los adjuntos como datos y la comprobación de arranque. Verificar que lo descrito coincide con los tests de 5.1 y 5.3.
 
 ## 6. Endpoint: campo `attachments`, errores y respuesta
 

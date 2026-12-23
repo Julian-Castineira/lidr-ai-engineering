@@ -20,7 +20,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import structlog
@@ -37,6 +37,8 @@ from app.schemas.session import (
     MAX_TEAM_SIZE,
     MAX_TECHNOLOGY_CHARS,
     MIN_TEAM_SIZE,
+    AttachmentType,
+    ExtractedAttachment,
     ProjectMetadata,
     TurnRequest,
 )
@@ -54,6 +56,10 @@ TRANSCRIPTION_TAG = "transcripcion"
 # Variable con la que las plantillas de estimación reciben la memoria del proyecto. Una
 # versión cuyo system prompt no la usa no sirve para las sesiones.
 PROJECT_METADATA_VARIABLE = "project_metadata"
+# Variable con los adjuntos del turno, que usa el mensaje de usuario de las versiones que los
+# admiten.
+ATTACHMENTS_VARIABLE = "attachments"
+_ATTACHMENT_TYPE_NAMES: dict[AttachmentType, str] = {"pdf": "PDF", "docx": "Word"}
 
 # Nombre de un adjunto en el prompt y en la respuesta: longitud máxima, nombre que se usa si no
 # queda ninguno y caracteres que nunca conserva (los que abren etiquetas o entidades, las
@@ -225,6 +231,32 @@ def sanitize_filename(name: str) -> str:
     return (stem or DEFAULT_ATTACHMENT_NAME) + extension
 
 
+def attachment_views(attachments: Sequence[ExtractedAttachment]) -> list[dict[str, object]]:
+    """Adjuntos de un turno tal como los presentan las plantillas, en su orden y numerados.
+
+    Aquí se escapa el contenido y se sanea otra vez el nombre: lo hace quien compone el prompt,
+    para que ningún punto de llamada pueda insertar el texto de un documento sin escapar.
+    """
+    return [
+        {
+            "index": index,
+            "source": _attachment_source(attachment),
+            "content": escape_attachment_text(attachment.text),
+        }
+        for index, attachment in enumerate(attachments, start=1)
+    ]
+
+
+def _attachment_source(attachment: ExtractedAttachment) -> str:
+    """Línea que identifica un adjunto: nombre saneado, tipo y, en un PDF, sus páginas."""
+    name = sanitize_filename(attachment.filename)
+    kind = _ATTACHMENT_TYPE_NAMES[attachment.type]
+    if attachment.pages is None:
+        return f"{name} ({kind})"
+    unit = "página" if attachment.pages == 1 else "páginas"
+    return f"{name} ({kind}, {attachment.pages} {unit})"
+
+
 def render_estimation_prompt(
     request: EstimationRequest,
     version: str = DEFAULT_ESTIMATION_PROMPT_VERSION,
@@ -260,7 +292,8 @@ def render_session_prompt(
     """`(system, user)` de un turno de una sesión, con la memoria vigente del proyecto.
 
     `follow_up` distingue el mensaje del primer turno (la transcripción) del de los siguientes
-    (un mensaje nuevo sobre el mismo proyecto). La versión por defecto es la de las sesiones
+    (un mensaje nuevo sobre el mismo proyecto). Los adjuntos del turno van en su bloque, al
+    principio del mensaje de usuario. La versión por defecto es la de las sesiones
     (`SESSION_PROMPT_VERSION`). La huella registrada se calcula sin la memoria, que son datos
     del usuario: identifica la versión, la configuración y los parámetros del turno.
     """
@@ -273,6 +306,7 @@ def render_session_prompt(
         settings=settings,
         project_metadata=project_metadata,
         follow_up=follow_up,
+        attachments=turn.attachments,
     )
     return (loader or get_prompt_loader()).render(
         ESTIMATION_USE_CASE,
@@ -314,11 +348,15 @@ def _estimation_context(
     settings: Settings,
     project_metadata: ProjectMetadata | None = None,
     follow_up: bool = False,
+    attachments: Sequence[ExtractedAttachment] = (),
 ) -> dict[str, object]:
     """Contexto de las plantillas de estimación, con o sin sesión.
 
     `project_metadata` es nulo cuando no hay memoria o está vacía: la plantilla omite entonces
     su bloque. Sus valores llegan saneados por la fusión (`app/services/project_memory.py`).
+    Los adjuntos van siempre, vacíos en la estimación sin sesión, porque las plantillas se
+    renderizan con `StrictUndefined`; su texto se escapa aquí y solo aparece en el mensaje de
+    usuario.
     """
     rates = settings.estimation_hourly_rates
     memory = (
@@ -335,4 +373,5 @@ def _estimation_context(
         "examples": [example_view(example, rates) for example in load_examples(rates)],
         PROJECT_METADATA_VARIABLE: memory,
         "follow_up": follow_up,
+        ATTACHMENTS_VARIABLE: attachment_views(attachments),
     }

@@ -15,6 +15,7 @@ from app.config import AppEnv, Settings, api_key_variable, get_settings
 from app.context.examples import load_examples
 from app.logging_config import SDK_LOGGERS, RequestIdMiddleware, configure_logging
 from app.prompts.loader import (
+    ATTACHMENTS_VARIABLE,
     ESTIMATION_USE_CASE,
     PROJECT_MEMORY_PROMPT_VERSION,
     PROJECT_MEMORY_USE_CASE,
@@ -51,8 +52,10 @@ def _check_session_prompts(loader: PromptLoader, settings: Settings) -> None:
 
     La versión de los turnos debe existir y su system prompt debe recibir la memoria del
     proyecto: con una versión sin ella (la `v3`), las sesiones funcionarían sin memoria y sin
-    dar ningún error. La versión del prompt de extracción es una constante del código, así
-    que su ausencia es un fallo del despliegue y no de la configuración.
+    dar ningún error. Por lo mismo, si los turnos admiten adjuntos, su mensaje de usuario debe
+    recibirlos: con una versión sin ellos, los ficheros se aceptarían y se validarían, pero su
+    texto no llegaría al modelo. La versión del prompt de extracción es una constante del
+    código, así que su ausencia es un fallo del despliegue y no de la configuración.
     """
     version = settings.session_prompt_version
     try:
@@ -63,6 +66,15 @@ def _check_session_prompts(loader: PromptLoader, settings: Settings) -> None:
         raise RuntimeError(
             f"SESSION_PROMPT_VERSION no es válida: el system prompt de la versión «{version}» "
             f"no usa la memoria del proyecto (variable {PROJECT_METADATA_VARIABLE})."
+        )
+    if settings.attachments_max_files > 0 and ATTACHMENTS_VARIABLE not in loader.template_variables(
+        ESTIMATION_USE_CASE, version, "user.j2"
+    ):
+        raise RuntimeError(
+            f"SESSION_PROMPT_VERSION no es válida: el mensaje de usuario de la versión "
+            f"«{version}» no usa los adjuntos (variable {ATTACHMENTS_VARIABLE}) y "
+            f"ATTACHMENTS_MAX_FILES es {settings.attachments_max_files}. Usa una versión que "
+            "los incluya o desactiva los adjuntos con ATTACHMENTS_MAX_FILES=0."
         )
     try:
         loader.check_version(PROJECT_MEMORY_USE_CASE, PROJECT_MEMORY_PROMPT_VERSION)

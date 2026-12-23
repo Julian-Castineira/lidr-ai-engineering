@@ -5,6 +5,7 @@ plantillas reales. El contenido de las plantillas se prueba en `test_estimation_
 """
 
 import hashlib
+import itertools
 import re
 from decimal import Decimal
 from typing import Any
@@ -12,9 +13,10 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
-from app.config import Settings
+from app.config import MAX_ATTACHMENT_FILES, Settings
 from app.prompts.loader import (
     ESTIMATION_USE_CASE,
+    MAX_FILENAME_CHARS,
     PromptLoader,
     UnknownPromptVersionError,
     render_estimation_prompt,
@@ -31,6 +33,7 @@ from app.schemas.session import (
     MAX_TEAM_SIZE,
     MAX_TECHNOLOGIES,
     MAX_TECHNOLOGY_CHARS,
+    ExtractedAttachment,
     ProjectMetadata,
     TurnRequest,
 )
@@ -241,6 +244,56 @@ def test_fingerprint_still_depends_on_the_parameters_and_the_settings(settings: 
     assert len(set(hashes)) == 3
 
 
+# --- Adjuntos del turno ------------------------------------------------------------------------
+
+
+def test_session_prompt_carries_the_attachments_of_the_turn(settings: Settings) -> None:
+    for follow_up in (False, True):
+        system, user = render_session_prompt(
+            turn(attachments=(v4.PROPOSAL, v4.ANNEX)),
+            project_metadata=ATLAS,
+            follow_up=follow_up,
+            settings=settings,
+        )
+
+        assert (system, user) == v4.render(
+            settings, metadata=ATLAS, follow_up=follow_up, attachments=[v4.PROPOSAL, v4.ANNEX]
+        )
+        assert user.startswith('<adjuntos>\n<adjunto indice="1">\n<fuente>propuesta.pdf (PDF')
+
+
+def test_session_prompt_without_attachments_has_no_block(settings: Settings) -> None:
+    _, user = render_session_prompt(
+        turn(), project_metadata=ATLAS, follow_up=False, settings=settings
+    )
+
+    assert "<adjuntos>" not in user
+
+
+def test_rendered_event_has_nothing_of_the_attachments(settings: Settings) -> None:
+    private = ExtractedAttachment(
+        filename="ana-perez-contrato.pdf",
+        type="pdf",
+        pages=3,
+        pages_without_text=0,
+        text="Contrato de Ana Pérez con el ERP Hermes",
+        chars=39,
+    )
+
+    with capture_logs() as events:
+        render_session_prompt(
+            turn(attachments=(private,)), project_metadata=ATLAS, follow_up=True, settings=settings
+        )
+        render_session_prompt(turn(), project_metadata=ATLAS, follow_up=True, settings=settings)
+
+    with_attachment, without = rendered_events(events)
+    # La huella identifica el system prompt, que es el mismo con y sin adjuntos.
+    assert with_attachment == without
+    logged = repr(events)
+    for text in ("ana-perez", "Ana Pérez", "Hermes", "contrato"):
+        assert text not in logged
+
+
 # --- Estimación sin sesión ---------------------------------------------------------------------
 
 
@@ -272,9 +325,8 @@ def test_one_shot_fingerprint_is_the_one_of_its_system_prompt(settings: Settings
 # --- Presupuesto de tamaño ---------------------------------------------------------------------
 
 
-def test_worst_case_estimation_query_stays_under_the_price_threshold(settings: Settings) -> None:
-    """Decisión 18 del diseño: subir un valor por defecto obliga a revisar esta cuenta."""
-    memory_at_its_limits = ProjectMetadata(
+def memory_at_its_limits() -> ProjectMetadata:
+    return ProjectMetadata(
         project_name="n" * MAX_PROJECT_NAME_CHARS,
         assumed_team_size=MAX_TEAM_SIZE,
         mentioned_technologies=[
@@ -289,14 +341,67 @@ def test_worst_case_estimation_query_stays_under_the_price_threshold(settings: S
             for index in range(MAX_REJECTED_OPTIONS)
         ],
     )
+
+
+def test_worst_case_estimation_query_stays_under_the_price_threshold(settings: Settings) -> None:
+    """Decisión 18 del diseño: subir un valor por defecto obliga a revisar esta cuenta."""
     longest_message = "a" * settings.estimation_max_transcription_chars
 
     system, user = render_session_prompt(
         turn(transcript=longest_message, detail_level=DetailLevel.DETAILED),
-        project_metadata=memory_at_its_limits,
+        project_metadata=memory_at_its_limits(),
         follow_up=True,
         settings=settings,
     )
 
     assert settings.session_max_history_chars == 100_000
     assert settings.session_max_history_chars + len(user) + len(system) <= MAX_PROMPT_CHARS
+
+
+def test_worst_case_estimation_query_with_attachments_stays_under_the_price_threshold(
+    settings: Settings,
+) -> None:
+    """Decisión 18 del diseño de los adjuntos: el mensaje y sus adjuntos comparten presupuesto,
+    así que el peor caso solo añade el envoltorio del bloque, con el máximo de ficheros que la
+    configuración puede admitir."""
+    budget = settings.estimation_max_transcription_chars
+    message = "a" * 100
+    per_file = (budget - len(message)) // MAX_ATTACHMENT_FILES
+    attachments = tuple(
+        ExtractedAttachment(
+            # El nombre más largo que deja el saneado, y la fuente más larga: un PDF de 100
+            # páginas.
+            filename=f"{index}".ljust(MAX_FILENAME_CHARS - len(".pdf"), "n") + ".pdf",
+            type="pdf",
+            pages=100,
+            pages_without_text=99,
+            text="d" * per_file,
+            chars=per_file,
+        )
+        for index in range(MAX_ATTACHMENT_FILES)
+    )
+    assert len(message) + sum(attachment.chars for attachment in attachments) == budget
+
+    assert all(len(attachment.filename) == MAX_FILENAME_CHARS for attachment in attachments)
+    # El system prompt depende de los tres parámetros: se mide la combinación más larga.
+    sizes = []
+    for project_type, detail_level, output_format in itertools.product(
+        ProjectType, DetailLevel, OutputFormat
+    ):
+        system, user = render_session_prompt(
+            turn(
+                transcript=message,
+                project_type=project_type,
+                detail_level=detail_level,
+                output_format=output_format,
+                attachments=attachments,
+            ),
+            project_metadata=memory_at_its_limits(),
+            follow_up=True,
+            settings=settings,
+        )
+        assert user.count("<adjunto indice=") == MAX_ATTACHMENT_FILES == 5
+        sizes.append(settings.session_max_history_chars + len(user) + len(system))
+
+    # Con los valores por defecto, 176.391 caracteres (anotado en la tarea 5.5).
+    assert max(sizes) <= MAX_PROMPT_CHARS
