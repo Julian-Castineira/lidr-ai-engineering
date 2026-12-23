@@ -80,7 +80,13 @@
   - cada fichero se lee dentro del hilo, en orden y cuando ha terminado el anterior;
   - `session_attachments_extracted` (`capture_logs`) lleva `files`, `types`, `bytes`, `pages`, `chars` y `duration_ms`, sin nombres ni texto, y no se emite si el turno se rechaza;
   - el error lleva el motivo, la posición, el límite superado y, solo en `attachment_unreadable`, el nombre de la clase de la excepción.
-- [x] 4.2 Implementar `AttachmentFile` y `AttachmentExtractor` en `app/services/attachments.py`, con su limitador de 2 (`MAX_CONCURRENT_EXTRACTIONS`), su reloj inyectable, su vigilante del plazo (`WATCHDOG_EVENTS`) y su construcción a partir de la configuración (decisiones 1, 2, 4, 8, 11 y 17). Verificar que pasan los tests de 4.1, `ruff` y `mypy`.
+- [x] 4.2 Implementar `AttachmentFile` y `AttachmentExtractor` en `app/services/attachments.py`, con su limitador de 2 (`MAX_CONCURRENT_EXTRACTIONS`), su reloj inyectable, su vigilante del plazo y su construcción a partir de la configuración (decisiones 1, 2, 4, 8, 11 y 17). Verificar que pasan los tests de 4.1, `ruff` y `mypy`.
+- [x] 4.3 (Añadida tras la revisión de seguridad del grupo 4.) Medir con una sonda los dos hallazgos y escribir los tests de los confirmados, con sus PDF en `tests/documents.py` y sus tests en `tests/unit/test_documents.py`; verificar que el test del vigilante falla con la versión anterior:
+  - el vigilante lanza la señal en la primera llamada a una función de la biblioteca posterior al plazo, sin esperar a acumular eventos;
+  - un PDF con 12 fuentes, cada una con su tabla de 4 MiB comprimida con el predictor TIFF (un bucle de la biblioteca sin llamadas a funciones), da `attachment_timeout` con un plazo de 0,5 segundos al terminar la tabla en curso, no al terminar la página;
+  - con el vigilante y sin él, el reloj inyectado se lee las mismas veces;
+  - memoria agregada (hallazgo no reproducido: 60 flujos de 10 MiB dan un pico de 21 MiB): un PDF con 12 formularios distintos, cada uno justo por debajo del máximo por flujo, se extrae con un pico inferior a 4 veces ese máximo, para detectar un cambio de la biblioteca.
+- [x] 4.4 (Añadida tras la revisión de seguridad del grupo 4.) Hacer que el vigilante lea el reloj en cada evento de perfil, retirar `WATCHDOG_EVENTS` y actualizar la decisión 8, la tabla de sondas y los riesgos del diseño con las cifras medidas. Verificar que pasan los tests de 4.1 y 4.3, `ruff` y `mypy`.
 
 ## 5. Plantillas `estimation/v4` con adjuntos
 

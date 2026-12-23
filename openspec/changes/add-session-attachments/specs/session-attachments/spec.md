@@ -250,6 +250,12 @@ La extracción del texto de todos los adjuntos de un turno SHALL completarse en 
 - **WHEN** se envía en un turno
 - **THEN** la respuesta es 422 con el tipo `attachment_timeout` y llega en menos de 10 segundos
 
+#### Scenario: Tramos de la biblioteca que no se pueden interrumpir
+- **GIVEN** un plazo de 0,5 segundos y un PDF de una página con 12 fuentes, cada una con su propia tabla de caracteres de 4 MiB, que la biblioteca recorre byte a byte sin que ese recorrido se pueda interrumpir
+- **WHEN** se envía en un turno
+- **THEN** la respuesta es 422 con el tipo `attachment_timeout`
+- **AND** la extracción se corta al terminar la tabla en curso cuando vence el plazo, sin recorrer las demás
+
 ### Requirement: Extracción sin bloquear el servicio
 La extracción SHALL ejecutarse sin detener la atención del resto de peticiones, y el servicio SHALL extraer los adjuntos de 2 turnos a la vez como máximo: los demás turnos con adjuntos esperan a que termine una extracción. Los turnos sin adjuntos no esperan.
 

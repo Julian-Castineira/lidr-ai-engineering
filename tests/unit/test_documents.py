@@ -248,6 +248,42 @@ def test_pdf_declares_many_fonts_sharing_one_character_map() -> None:
     assert b"60000 beginbfchar" in table
 
 
+def test_pdf_declares_fonts_with_their_own_predicted_character_maps() -> None:
+    data = documents.pdf_with_predicted_font_maps(4, 64 * 1024)
+
+    assert len(data) < 8 * 1024
+    page = PdfReader(io.BytesIO(data), strict=True).pages[0]
+    declared = page["/Resources"]["/Font"]
+    assert len(declared) == 4
+    tables = [declared[name].raw_get("/ToUnicode").idnum for name in declared]
+    # Una tabla por fuente, todas distintas y todas con el predictor TIFF.
+    assert len(set(tables)) == 4
+    for index, name in enumerate(sorted(declared)):
+        table = declared[name]["/ToUnicode"]
+        assert table["/DecodeParms"] == {"/Predictor": 2, "/Columns": 1}
+        assert len(table.get_data()) == 64 * 1024
+        # El predictor suma cada byte al anterior: se comprueba solo que es la suya.
+        assert table.get_data().startswith(b"%d" % index)
+    assert page.extract_text() == "Hola"
+
+
+def test_pdf_invokes_many_large_forms() -> None:
+    data = documents.pdf_with_large_forms(3, 256 * 1024)
+
+    assert len(data) < 8 * 1024
+    page = PdfReader(io.BytesIO(data), strict=True).pages[0]
+    forms = page["/Resources"]["/XObject"]
+    assert len({forms.raw_get(name).idnum for name in forms}) == 3
+    assert all(len(forms[name].get_data()) == 256 * 1024 for name in forms)
+    text = page.extract_text()
+    assert [line.strip() for line in text.splitlines() if line.strip()] == [
+        "Hola",
+        "Formulario 0",
+        "Formulario 1",
+        "Formulario 2",
+    ]
+
+
 def test_zlib_is_what_compresses_the_streams() -> None:
     data = documents.build_pdf([b"BT ET"], compress=True)
 

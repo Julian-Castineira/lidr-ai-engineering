@@ -34,9 +34,6 @@ logger = structlog.get_logger(__name__)
 # 160 MiB por extracción, no la carga: por eso no es configurable.
 MAX_CONCURRENT_EXTRACTIONS = 2
 
-# Eventos de perfil del hilo de extracción (llamadas y retornos de funciones) entre dos
-# lecturas del reloj del vigilante del plazo: unos pocos milisegundos de trabajo.
-WATCHDOG_EVENTS = 10_000
 # Bibliotecas en cuyas funciones el vigilante puede lanzar la señal del plazo.
 _WATCHED_PACKAGES = ("pypdf", "docx")
 
@@ -203,26 +200,33 @@ def _deadline_watchdog(real_limit: float) -> Iterator[None]:
     Las comprobaciones cooperativas solo existen donde la biblioteca llama a nuestro código, y
     pypdf prepara todas las fuentes de una página antes de su primer operador: un PDF de 250 KiB
     ocupó el hilo más de tres minutos con dos comprobaciones. Con `sys.setprofile`, que solo
-    afecta a este hilo, el vigilante cuenta sus llamadas a función y cada `WATCHDOG_EVENTS`
-    compara el tiempo real (`time.monotonic`) con `real_limit`.
+    afecta a este hilo, el vigilante compara el tiempo real (`time.monotonic`) con `real_limit`
+    en cada evento de perfil: cada llamada a una función y cada retorno, también los de las
+    funciones escritas en C.
+
+    Mide tiempo y no cuenta eventos, porque un evento no dura lo mismo que otro: un bucle de la
+    biblioteca que no llama a ninguna función (el predictor TIFF de un flujo, byte a byte) puede
+    durar segundos entre dos eventos, y contar eventos dejaba pasar decenas de esos bucles. Ese
+    bucle no se puede interrumpir: el corte llega cuando termina, así que el exceso sobre el
+    plazo es, como mucho, lo que dure un tramo sin llamadas.
 
     La señal solo se lanza al entrar en una función de las bibliotecas vigiladas: nunca dentro
     de la maquinaria de Python (importaciones, `logging`), donde podría dejar un candado sin
     soltar. Al salir se restaura la función de perfil que tuviera el hilo.
     """
-    every = WATCHDOG_EVENTS
-    countdown = every
+    monotonic = time.monotonic
+    expired = False
 
     def on_event(frame: FrameType, event: str, _arg: object) -> None:
-        nonlocal countdown
-        countdown -= 1
-        if countdown > 0 or event != "call":
+        nonlocal expired
+        if not expired:
+            if monotonic() <= real_limit:
+                return
+            expired = True
+        if event != "call":
             return
         package = str(frame.f_globals.get("__name__", "")).partition(".")[0]
-        if package not in _WATCHED_PACKAGES:
-            return
-        countdown = every
-        if time.monotonic() > real_limit:
+        if package in _WATCHED_PACKAGES:
             raise _DeadlineExceeded
 
     previous = sys.getprofile()

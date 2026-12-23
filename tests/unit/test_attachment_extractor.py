@@ -1,5 +1,6 @@
 """Extractor de adjuntos de un turno: límites, presupuesto, plazo y concurrencia, sin HTTP."""
 
+import contextlib
 import io
 import sys
 import threading
@@ -600,6 +601,32 @@ async def test_library_work_without_checkpoints_is_cut_by_the_watchdog() -> None
 
 
 @pytest.mark.anyio
+async def test_library_loops_without_calls_do_not_hide_the_time_from_the_watchdog() -> None:
+    # Cada fuente trae su tabla de 4 MiB tras el predictor TIFF: la biblioteca la recorre byte a
+    # byte, en un bucle que no llama a ninguna función, y entre una tabla y la siguiente hay
+    # pocos eventos de perfil (unos 2.000). El vigilante mide el tiempo en cada uno.
+    table = 4 * MIB
+    one = upload("una.pdf", documents.pdf_with_predicted_font_maps(1, table))
+    started = time.monotonic()
+    await make_extractor(timeout_s=60, clock=time.monotonic).extract([one], transcript_chars=0)
+    one_table = time.monotonic() - started
+    data = documents.pdf_with_predicted_font_maps(12, table)
+    assert len(data) < 128 * 1024
+
+    started = time.monotonic()
+    error = await rejection(
+        make_extractor(timeout_s=0.5, clock=time.monotonic), upload("tablas.pdf", data)
+    )
+    elapsed = time.monotonic() - started
+
+    assert (error.reason, error.index, error.limit) == ("attachment_timeout", 0, 0.5)
+    # El bucle en curso no se puede interrumpir: el corte llega al acabar esa tabla, no al
+    # acabar las doce, que es lo que tarda la comprobación de después de la página.
+    assert elapsed < 0.5 + 3 * one_table
+    assert elapsed < 6 * one_table
+
+
+@pytest.mark.anyio
 async def test_extraction_thread_works_again_after_a_timeout() -> None:
     extractor = make_extractor(timeout_s=0.3, clock=time.monotonic)
     slow = upload("fuentes.pdf", documents.pdf_with_shared_font_map(40, 60_000))
@@ -654,6 +681,16 @@ def test_watchdog_raises_the_signal_once_real_time_is_over(
     assert sys.getprofile() is profile_sentinel
 
 
+def test_watchdog_raises_at_the_first_library_call_after_the_deadline(
+    profile_sentinel: Callable[..., None],
+) -> None:
+    # Una sola llamada basta: no espera a acumular un número de eventos.
+    with pytest.raises(_DeadlineExceeded), _deadline_watchdog(time.monotonic() - 1):
+        library_work(1)
+
+    assert sys.getprofile() is profile_sentinel
+
+
 def test_watchdog_stays_quiet_while_there_is_time(
     profile_sentinel: Callable[..., None],
 ) -> None:
@@ -694,11 +731,13 @@ async def test_watchdog_does_not_read_the_injected_clock(monkeypatch: pytest.Mon
         )
         return len(clock.threads)
 
-    usual = await clock_reads()
-    # Con el vigilante comprobando el plazo en cada evento, el reloj inyectado se lee igual.
-    monkeypatch.setattr(attachments, "WATCHDOG_EVENTS", 1)
+    watched = await clock_reads()
+    # Sin el vigilante, el reloj inyectado se lee las mismas veces: las de las comprobaciones
+    # cooperativas, que no dependen de cuántas funciones llame la biblioteca.
+    monkeypatch.setattr(attachments, "_deadline_watchdog", lambda _limit: contextlib.nullcontext())
 
-    assert await clock_reads() == usual
+    assert await clock_reads() == watched
+    assert watched > 0
 
 
 # --- Concurrencia

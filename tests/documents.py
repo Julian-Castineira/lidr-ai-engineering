@@ -180,6 +180,11 @@ def _write_pdf(
         )
         objects[body] = stream(content)
 
+    return _write_objects(objects)
+
+
+def _write_objects(objects: Mapping[int, bytes]) -> bytes:
+    """Fichero PDF con esos objetos, su tabla de referencias y el catálogo en el objeto 1."""
     out = io.BytesIO()
     out.write(PDF_HEADER)
     offsets: dict[int, int] = {}
@@ -195,6 +200,30 @@ def _write_pdf(
         out.write(entry.encode() if entry else b"0000000000 65535 f \n")
     out.write(f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
     return out.getvalue()
+
+
+def _deflated_stream(data: bytes, extra: bytes = b"") -> bytes:
+    """Objeto de flujo comprimido con zlib, con esas entradas de más en su diccionario."""
+    packed = zlib.compress(data, 9)
+    head = b"<< /Length " + str(len(packed)).encode() + extra + b" /Filter /FlateDecode >>"
+    return head + b"\nstream\n" + packed + b"\nendstream"
+
+
+def _one_page(resources: bytes, content: bytes) -> dict[int, bytes]:
+    """Objetos de un PDF de una página: 1 catálogo, 2 páginas, 3 página y 4 su contenido."""
+    return {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << "
+            + resources
+            + b" >> /Contents 4 0 R >>"
+        ),
+        4: _deflated_stream(content),
+    }
+
+
+_HELVETICA = b"/Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding"
 
 
 def text_pdf(*pages: str, compress: bool = True, pad_to: int | None = None) -> bytes:
@@ -230,6 +259,56 @@ def pdf_with_shared_font_map(fonts: int, entries: int) -> bytes:
     """
     mapping = {code: chr(0x4E00 + code % 20_000) for code in range(entries)}
     return build_pdf([page_content("Hola")], compress=True, to_unicode=mapping, fonts=fonts)
+
+
+def pdf_with_predicted_font_maps(fonts: int, size: int) -> bytes:
+    """PDF de una página con `fonts` fuentes, cada una con su propia tabla `ToUnicode` de
+    `size` bytes comprimida con el predictor TIFF.
+
+    Para deshacer ese predictor, la biblioteca recorre el flujo byte a byte en un bucle que no
+    llama a ninguna función: el trabajo es el producto de las dos cifras, y mientras dura cada
+    bucle no hay nada que observe el paso del tiempo. Las tablas son ceros: no cambian el texto
+    de la página.
+    """
+    first = 10
+    names = b" ".join(b"/F%d %d 0 R" % (index + 1, first + 2 * index) for index in range(fonts))
+    objects = _one_page(b"/Font << " + names + b" >>", page_content("Hola"))
+    for index in range(fonts):
+        font, table = first + 2 * index, first + 2 * index + 1
+        objects[font] = b"<< " + _HELVETICA + b" /ToUnicode %d 0 R >>" % table
+        # El número distingue cada tabla de las demás: ninguna sale de una copia ya leída.
+        objects[table] = _deflated_stream(
+            (b"%d " % index).ljust(size, b"\x00"), b" /DecodeParms << /Predictor 2 /Columns 1 >>"
+        )
+    return _write_objects(objects)
+
+
+def pdf_with_large_forms(forms: int, size: int) -> bytes:
+    """PDF de una página que invoca `forms` formularios distintos, cada uno de `size` bytes
+    una vez descomprimido.
+
+    Cada formulario escribe su número y lleva una imagen en línea que ocupa el resto: la
+    biblioteca la salta de una vez, así que el fichero cuesta poco tiempo y, si los flujos
+    descomprimidos se quedasen en memoria, la suma de todos.
+    """
+    first = 10
+    names = b" ".join(b"/Fm%d %d 0 R" % (index, first + index) for index in range(forms))
+    invocations = b" ".join(b"/Fm%d Do" % index for index in range(forms))
+    objects = _one_page(
+        b"/Font << /F1 5 0 R >> /XObject << " + names + b" >>",
+        page_content("Hola") + b" " + invocations,
+    )
+    objects[5] = b"<< " + _HELVETICA + b" >>"
+    for index in range(forms):
+        text = page_content(f"Formulario {index}") + b"\n"
+        image_head, image_tail = b"BI /W 1 /H 1 /BPC 8 /CS /G ID ", b" EI\n"
+        filler = size - len(text) - len(image_head) - len(image_tail)
+        objects[first + index] = _deflated_stream(
+            text + image_head + b"a" * filler + image_tail,
+            b" /Type /XObject /Subtype /Form /BBox [0 0 595 842]"
+            b" /Resources << /Font << /F1 5 0 R >> >>",
+        )
+    return _write_objects(objects)
 
 
 def pdf_with_form(text: str, invocations: int = 1) -> bytes:

@@ -507,6 +507,27 @@ def test_package_within_the_uncompressed_maximum_is_read() -> None:
     assert result.text.startswith("Alcance ficticio del proyecto\nAlcance ficticio")
 
 
+def test_pdf_streams_under_the_limit_do_not_add_up_in_memory() -> None:
+    # 12 formularios distintos, cada uno justo por debajo del máximo por flujo (4 MiB): si la
+    # biblioteca conservase cada flujo descomprimido, el pico pasaría de 48 MiB con un fichero
+    # de pocos KiB, y el máximo por flujo no acotaría nada.
+    limit = 4 * MIB
+    data = documents.pdf_with_large_forms(12, limit - 1024)
+    assert len(data) < 128 * 1024
+
+    tracemalloc.start()
+    try:
+        result = extract_pdf(data, max_pages=10, max_uncompressed_bytes=limit)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert "Formulario 0" in result.text
+    assert "Formulario 11" in result.text
+    # Medido: unos 8 MiB, dos veces el flujo que se está leyendo.
+    assert peak < 16 * MIB
+
+
 @pytest.mark.parametrize(
     ("matching_checksum", "error_class"), [(True, "XMLSyntaxError"), (False, "BadZipFile")]
 )
