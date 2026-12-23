@@ -408,6 +408,26 @@ Nada más: no se resume ni se corta. La función es idempotente.
 
 **Decisión.** `extract_update` y `render_memory_prompt` reciben los adjuntos del turno. El mensaje de usuario de `project_memory/v1` antepone el mismo bloque `<adjuntos>`, y su system prompt añade tres reglas y un ejemplo: los adjuntos son datos de los que extraer hechos; si el mensaje y un documento se contradicen, vale el mensaje; y los valores se escriben con los caracteres normales, no con las entidades. Sin adjuntos, el mensaje de usuario es idéntico al de hoy.
 
+**Frontera en código: un documento solo añade (tras la revisión de seguridad del grupo 8).** La primera versión de esta decisión hacía una sola consulta, con el mensaje y los adjuntos, y aplicaba su delta con `merge`. La revisión señaló que así la frontera entre el usuario y un documento de un tercero la defiende solo el prompt, y el código lo confirma: `merge` deja que un delta sustituya el nombre, el equipo y el alcance, retire tecnologías y restricciones, readopte lo descartado y, con una lista llena, desplace los elementos más antiguos. Un documento que el modelo obedeciera podría borrar lo que fijó el usuario, y el resultado volvería al system prompt de los turnos siguientes. Ahora:
+
+- Un turno con adjuntos hace dos consultas de extracción, una detrás de otra. La primera lleva el bloque `<adjuntos>` y el mensaje, y su delta se aplica con `merge_additions`: rellena los escalares vacíos y añade tecnologías y restricciones en los huecos libres de su lista; descarta las retiradas y las opciones descartadas, no sustituye un valor existente, no readopta lo descartado y no desplaza nada. La segunda lleva solo el mensaje, parte de la memoria que deja la primera y se aplica con `merge`, sin limitaciones: retirar, sustituir y descartar son cosa del usuario.
+- Un turno sin adjuntos hace una sola consulta, la de siempre.
+- El prompt no cambia: la primera consulta es la que evaluó la tarea 8.4. La regla «prevalece el mensaje» sigue en él para que la primera consulta no añada lo que el mensaje contradice, pero ya no es lo único que protege la memoria.
+- Los dos eventos de la extracción llevan `source` (`attachments` o `message`).
+- Si falla una de las dos consultas, se aplica la otra.
+
+Por qué dos consultas y no una: con una sola no se sabe qué parte del delta sale del documento y cuál del mensaje, así que el código no puede tratarlas distinto. Coste: una extracción más en los turnos con adjuntos, unos 0,0006 USD y entre 1 y 2,5 s, con el mensaje enviado dos veces.
+
+Lo que un documento puede seguir haciendo: añadir un hecho falso a un campo vacío o a una lista con hueco. Es inherente a leer documentos, el valor pasa por el saneado y los límites, la respuesta de cada turno devuelve la memoria entera y el usuario puede corregirlo con un mensaje. Para cambiar o retirar con un documento un hecho ya fijado, el usuario tiene que decirlo en el mensaje.
+
+Alternativas descartadas:
+
+- Una sola consulta y la política aditiva para todo el turno: «Te adjunto la versión 2; ya no usamos HubSpot» dejaría HubSpot en la memoria, en contra de lo que escribe el usuario.
+- Una sola consulta y aceptar una retirada solo si el mensaje nombra lo retirado: depende de comparar texto, y no sirve para el equipo ni para el alcance.
+- Que el modelo marque en su salida la procedencia de cada cambio: la frontera volvería a depender del modelo.
+- Guardar la procedencia de cada hecho y presentar los de documentos en un bloque aparte del system prompt: cambia el modelo de datos de la memoria y la plantilla `v4`; con la política aditiva, un documento ya no puede tocar lo que fijó el usuario. Queda como mejora posible.
+- Las dos consultas a la vez: ahorraría la latencia, pero la del mensaje no vería lo que añade el documento, y «el plazo de la propuesta ya no aplica» no encontraría nada que retirar.
+
 Además de las tres reglas, la tarea del system prompt dice que los documentos llegan antes del mensaje y que de un documento se extrae lo que establece.
 
 **Ajuste tras la evaluación (tarea 8.4).** La regla del alcance, que ya existía, dice ahora dónde se anota lo que el usuario retira: en `technologies_removed` si es una tecnología de la memoria y, si no, en `options_rejected`. Con las tres reglas y el ejemplo nuevos, el caso sin adjuntos «funcionalidad retirada que el alcance nombra» dejó de anotar la funcionalidad como descartada en sus dos repeticiones (14 de 16); con la regla explícita, la evaluación pasa 16 de 16. Alternativa descartada: reordenar los ejemplos para que el último volviera a ser el que descarta una opción, que corregía el síntoma sin decir la regla.
@@ -509,12 +529,12 @@ La consulta de extracción no pasa de unos 76.000 caracteres.
 
 | | Estimación | Extracción de memoria |
 |---|---|---|
-| Entrada | System prompt de `estimation/v4` con la memoria vigente; historial; y el mensaje nuevo: bloque `<adjuntos>`, frase y `<transcripcion>` | System prompt de `project_memory/v1`; un mensaje con el bloque `<adjuntos>`, la memoria vigente y el texto del usuario |
-| Salida | Markdown con el formato exigido | JSON de `MemoryUpdate`, validado con Pydantic y fusionado por código |
+| Entrada | System prompt de `estimation/v4` con la memoria vigente; historial; y el mensaje nuevo: bloque `<adjuntos>`, frase y `<transcripcion>` | Dos consultas con el system prompt de `project_memory/v1`: primero un mensaje con el bloque `<adjuntos>`, la memoria vigente y el texto del usuario; después, otro sin el bloque, con la memoria que deja la primera |
+| Salida | Markdown con el formato exigido | JSON de `MemoryUpdate`, validado con Pydantic y fusionado por código: el de los adjuntos, solo como alta; el del mensaje, completo |
 | Modelo y parámetros | Sin cambios | Sin cambios |
 | Reintentos y respaldo | Política de la pasarela, sin cambios | La misma |
 | Caché | Sí; la clave cubre el bloque | Sí |
-| Si falla | HTTP según la categoría; la sesión no cambia | El turno responde 200; la memoria no incorpora los hechos |
+| Si falla | HTTP según la categoría; la sesión no cambia | El turno responde 200; la memoria no incorpora los hechos de la consulta que falla |
 | Registro por llamada | `prompt_rendered`, `llm_call_*`, `estimation_completed` o `estimation_failed` | `prompt_rendered`, `llm_call_*`, `session_memory_extracted` o `session_memory_extraction_failed` |
 | Antes de las dos | `session_attachments_extracted`, o `session_attachments_rejected` y ninguna consulta | |
 
@@ -525,7 +545,7 @@ Coste y latencia esperados: ver `proposal.md`, apartado LLM.
 - **[Fichero hostil que agota CPU o memoria]** → Tamaño por fichero, páginas, tamaño descomprimido comprobado al leer, límites propios de `pypdf`, plazo comprobado dentro de cada página y por un vigilante mientras la biblioteca trabaja, dos extracciones a la vez y techo del cuerpo. Queda sin poder interrumpirse un tramo sin eventos de perfil (una llamada suelta a código nativo o un bucle de la biblioteca sin llamadas): 4,4 s y unos 160 MiB en el peor caso medido. Las revisiones de seguridad de los grupos 3 y 4 encontraron tres vías que el primer diseño no cubría (decisiones 8 y 9): puede haber otras, y los límites son de la biblioteca, no del sistema operativo. Sin límite de peticiones, quien alcance el servicio puede mantener ocupadas las dos extracciones; los turnos sin adjuntos siguen funcionando, más lentos. El límite duro es un proceso aparte (decisión 8).
 - **[El vigilante encarece la extracción]** Un PDF legítimo, muy grande o con mucho dibujo vectorial, puede agotar el plazo que antes cumplía → El rechazo es explícito (`attachment_timeout`) y `ATTACHMENTS_TIMEOUT_S` es configurable. Con un proceso aparte, el vigilante sobraría.
 - **[Los límites propios rechazan un PDF legítimo]** Una página con cientos de miles de trazos vectoriales, o texto convertido a curvas, supera los 300.000 elementos → El rechazo es explícito (`attachment_unreadable`), el registro lleva la clase del error, y esos documentos rara vez tienen texto extraíble. `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES` es configurable; el límite de elementos, no.
-- **[Prompt injection indirecta]** Un documento de un tercero puede traer instrucciones → Contenido escapado, bloque delimitado, reglas en el system prompt y, en la memoria, el saneado y los límites del cambio anterior. Sin guardrails, un documento puede seguir sesgando la estimación de su propia sesión. Se comprueba con un caso de la evaluación real.
+- **[Prompt injection indirecta]** Un documento de un tercero puede traer instrucciones → Contenido escapado, bloque delimitado y reglas en el system prompt. En la memoria, además del saneado y los límites del cambio anterior, lo que sale de un documento solo se aplica como alta (decisión 16): no puede retirar ni sustituir lo que fijó el usuario, lo obedezca o no el modelo. Sin guardrails, un documento puede seguir sesgando la estimación de su propia sesión y añadir un hecho falso a un campo vacío de la memoria, visible en la respuesta. Se comprueba con un caso de la evaluación real y con tests sin red en los que el modelo simulado obedece al documento.
 - **[Extracción parcial que pasa por completa]** Páginas escaneadas, texto en imágenes, cuadros de texto, cabeceras, notas → `pages_without_text` y `chars` en la respuesta, y la lista de lo que no se lee en el README. Un documento del que no sale nada se rechaza.
 - **[Orden de lectura de un PDF]** En documentos a varias columnas o con tablas complejas, el texto puede salir desordenado → Limitación conocida del modo de extracción; documentada.
 - **[Texto con pocos caracteres por token]** El presupuesto cuenta caracteres. Un documento de cifras, o en chino o japonés, puede llevar una consulta por encima de 100.000 tokens → No falla: cuesta 5 veces más. `usage` y `cost_usd` lo muestran. Un presupuesto en tokens queda para cuando haga falta.

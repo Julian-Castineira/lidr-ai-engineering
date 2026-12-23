@@ -22,6 +22,7 @@ from app.services.project_memory import (
     MemoryUpdate,
     changed_fields,
     merge,
+    merge_additions,
     name_from_title,
     sanitize_text,
     with_title_name,
@@ -765,3 +766,142 @@ def test_update_rejects_unknown_fields() -> None:
 
     with pytest.raises(ValidationError):
         MemoryUpdate.model_validate_json(payload)
+
+
+# --- Fusión aditiva: lo que procede de un documento solo añade ---------------------------------
+
+ATLAS = ProjectMetadata(
+    project_name="Atlas",
+    assumed_team_size=4,
+    mentioned_technologies=["React", "Django"],
+    agreed_scope="Portal de clientes para consultar pedidos.",
+    explicit_constraints=["Entrega antes de marzo"],
+    rejected_options=["Rails"],
+)
+
+
+def test_additions_fill_the_empty_scalars() -> None:
+    update = make_update(
+        project_name="Nébula", assumed_team_size=6, agreed_scope="Portal de reservas de salas."
+    )
+
+    merged = merge_additions(ProjectMetadata(), update)
+
+    assert merged.project_name == "Nébula"
+    assert merged.assumed_team_size == 6
+    assert merged.agreed_scope == "Portal de reservas de salas."
+
+
+def test_additions_do_not_replace_an_existing_scalar() -> None:
+    update = make_update(
+        project_name="Pirata", assumed_team_size=12, agreed_scope="Otro proyecto distinto."
+    )
+
+    assert merge_additions(ATLAS, update) == ATLAS
+
+
+@pytest.mark.parametrize("field", ["project_name", "assumed_team_size", "agreed_scope"])
+def test_each_scalar_is_filled_on_its_own(field: str) -> None:
+    current = ProjectMetadata(**{**ATLAS.model_dump(), field: None})
+    update = make_update(
+        project_name="Pirata", assumed_team_size=12, agreed_scope="Otro proyecto distinto."
+    )
+
+    merged = merge_additions(current, update)
+
+    assert changed_fields(current, merged) == [field]
+    assert getattr(merged, field) == getattr(update, field)
+
+
+def test_additions_append_technologies_and_constraints_without_duplicates() -> None:
+    update = make_update(
+        technologies_added=["react", "PostgreSQL", "postgresql"],
+        constraints_added=["ENTREGA ANTES DE MARZO", "Presupuesto máximo de 60.000 euros"],
+    )
+
+    merged = merge_additions(ATLAS, update)
+
+    assert merged.mentioned_technologies == ["React", "Django", "PostgreSQL"]
+    assert merged.explicit_constraints == [
+        "Entrega antes de marzo",
+        "Presupuesto máximo de 60.000 euros",
+    ]
+
+
+def test_additions_ignore_removals_and_rejections() -> None:
+    update = make_update(
+        technologies_removed=["React"],
+        constraints_removed=["Entrega antes de marzo"],
+        options_rejected=["Django", "App móvil"],
+    )
+
+    assert merge_additions(ATLAS, update) == ATLAS
+
+
+def test_additions_do_not_readopt_a_rejected_option() -> None:
+    update = make_update(technologies_added=["rails", "PostgreSQL"])
+
+    merged = merge_additions(ATLAS, update)
+
+    assert merged.rejected_options == ["Rails"]
+    assert merged.mentioned_technologies == ["React", "Django", "PostgreSQL"]
+
+
+def test_additions_to_a_full_list_displace_nothing() -> None:
+    technologies = numbered("Tecnología", MAX_TECHNOLOGIES)
+    constraints = numbered("Restricción", MAX_CONSTRAINTS)
+    current = ProjectMetadata(mentioned_technologies=technologies, explicit_constraints=constraints)
+    update = make_update(technologies_added=["Nueva"], constraints_added=["Otra restricción"])
+
+    assert merge_additions(current, update) == current
+
+
+def test_additions_only_take_the_free_slots_in_order() -> None:
+    technologies = numbered("Tecnología", MAX_TECHNOLOGIES - 1)
+    constraints = numbered("Restricción", MAX_CONSTRAINTS - 2)
+    current = ProjectMetadata(mentioned_technologies=technologies, explicit_constraints=constraints)
+    update = make_update(
+        # Un duplicado y una cadena vacía no gastan hueco.
+        technologies_added=["tecnología 1", " ", "Primera", "Segunda", "Tercera"],
+        constraints_added=["Uno", "Dos", "Tres"],
+    )
+
+    merged = merge_additions(current, update)
+
+    assert merged.mentioned_technologies == [*technologies, "Primera"]
+    assert merged.explicit_constraints == [*constraints, "Uno", "Dos"]
+
+
+def test_additions_are_sanitized_and_bounded_like_any_other_value() -> None:
+    update = make_update(
+        project_name="Né<bula>\n" + "n" * 200,
+        assumed_team_size=MAX_TEAM_SIZE + 1,
+        agreed_scope="s" * (MAX_AGREED_SCOPE_CHARS + 300),
+        technologies_added=["Lara<vel>\n8"],
+        constraints_added=["c" * (MAX_CONSTRAINT_CHARS + 50)],
+    )
+
+    merged = merge_additions(ProjectMetadata(), update)
+
+    assert merged.project_name is not None
+    assert len(merged.project_name) == MAX_PROJECT_NAME_CHARS
+    assert "<" not in merged.project_name
+    assert merged.assumed_team_size is None
+    assert merged.agreed_scope == "s" * MAX_AGREED_SCOPE_CHARS
+    assert merged.mentioned_technologies == ["Laravel 8"]
+    assert merged.explicit_constraints == ["c" * MAX_CONSTRAINT_CHARS]
+
+
+def test_additions_do_not_modify_their_inputs() -> None:
+    before = ATLAS.model_copy(deep=True)
+    update = make_update(technologies_added=["PostgreSQL"], technologies_removed=["React"])
+    sent = update.model_copy(deep=True)
+
+    merge_additions(ATLAS, update)
+
+    assert before == ATLAS
+    assert update == sent
+
+
+def test_an_empty_update_adds_nothing() -> None:
+    assert merge_additions(ATLAS, MemoryUpdate.empty()) == ATLAS

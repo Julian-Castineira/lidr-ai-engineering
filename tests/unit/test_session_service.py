@@ -219,6 +219,7 @@ async def test_attachments_travel_in_the_user_message_and_stay_in_the_history(
     chat = Conversation(
         settings,
         estimation(),
+        extraction(),
         extraction(**ATLAS_FACTS),
         estimation(SECOND_ESTIMATION),
         extraction(),
@@ -239,7 +240,8 @@ async def test_attachments_travel_in_the_user_message_and_stay_in_the_history(
     await chat.play(turn("Seremos tres personas"))
 
     # El turno siguiente lo reenvía tal cual, y su propio mensaje no lleva adjuntos.
-    _, first_user, _, new_user = chat.sent(2)
+    # Entre medias van las dos extracciones de la memoria del turno con adjuntos.
+    _, first_user, _, new_user = chat.sent(3)
     assert first_user == user
     assert "<adjuntos>" not in new_user["content"]
     assert new_user["content"].startswith(FOLLOW_UP_INTRO)

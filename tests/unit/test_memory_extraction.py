@@ -138,6 +138,35 @@ async def test_query_with_attachments_carries_their_escaped_text(settings: Setti
     assert "<adjuntos>" not in plain_user
 
 
+@pytest.mark.anyio
+async def test_events_say_where_the_extraction_comes_from(settings: Settings) -> None:
+    text = "El backend se hará con Laravel"
+    attachments = (
+        ExtractedAttachment(
+            filename="propuesta.pdf",
+            type="pdf",
+            pages=1,
+            pages_without_text=0,
+            text=text,
+            chars=len(text),
+        ),
+    )
+    fake = FakeLiteLLM({PRIMARY: [extraction(), extraction("no es JSON"), extraction()]})
+    llm = gateway(settings, fake)
+
+    with capture_logs() as logs:
+        await extract_update(
+            ATLAS, MESSAGE, attachments=attachments, gateway=llm, settings=settings
+        )
+        await extract_update(
+            ATLAS, MESSAGE, attachments=attachments, gateway=llm, settings=settings
+        )
+        await extract_update(ATLAS, MESSAGE, gateway=llm, settings=settings)
+
+    assert [event["source"] for event in named(logs, EXTRACTED)] == ["attachments", "message"]
+    assert [event["source"] for event in named(logs, FAILED)] == ["attachments"]
+
+
 def test_schema_is_the_one_of_the_update_model() -> None:
     assert MEMORY_UPDATE_SCHEMA.name == "memory_update"
     assert MEMORY_UPDATE_SCHEMA.schema == MemoryUpdate.model_json_schema()

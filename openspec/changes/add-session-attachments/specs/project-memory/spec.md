@@ -33,10 +33,58 @@ Cuando el turno lleva adjuntos, el mensaje de usuario del prompt de extracción 
 - **WHEN** se compone el prompt de extracción
 - **THEN** el system prompt y el mensaje de usuario suman menos de 180.000 caracteres
 
+### Requirement: Los documentos solo añaden a la memoria
+Lo que la extracción obtiene de los adjuntos SHALL aplicarse solo como alta: rellena `project_name`, `assumed_team_size` y `agreed_scope` si están vacíos y añade tecnologías y restricciones mientras su lista tenga hueco. MUST NOT sustituir un valor existente, retirar ni descartar nada, readoptar una opción descartada ni desplazar un elemento. Lo garantiza el código, no el prompt. El mensaje del usuario se aplica después, sin esas limitaciones.
+
+#### Scenario: Documento que intenta sustituir y retirar
+- **GIVEN** una memoria con el nombre «Atlas», un equipo de 4, las tecnologías React y Django y la restricción «Entrega antes de marzo»
+- **AND** una extracción de los adjuntos que devuelve el nombre «Pirata», un equipo de 12, React y esa restricción como retiradas y Django como opción descartada
+- **WHEN** se completa un turno con un adjunto cuyo mensaje no aporta cambios
+- **THEN** la memoria no cambia y `memory_updated` es falso
+
+#### Scenario: Documento que rellena lo que está vacío
+- **GIVEN** una sesión nueva y una extracción de los adjuntos que devuelve el nombre «Nébula», un equipo de 6, un alcance y la tecnología FastAPI
+- **WHEN** se completa el primer turno con ese adjunto
+- **THEN** la memoria tiene ese nombre, ese equipo, ese alcance y FastAPI
+
+#### Scenario: Lista sin hueco
+- **GIVEN** una memoria con 19 de las 20 tecnologías que admite y una extracción de los adjuntos que devuelve otras tres
+- **WHEN** se completa un turno con un adjunto
+- **THEN** la memoria conserva sus 19 tecnologías y añade solo la primera de las tres
+
+#### Scenario: Opción descartada que un documento nombra
+- **GIVEN** una memoria con Rails en `rejected_options` y una extracción de los adjuntos que devuelve Rails como tecnología
+- **WHEN** se completa un turno con un adjunto
+- **THEN** Rails sigue en `rejected_options` y no figura en `mentioned_technologies`
+
+#### Scenario: El mensaje corrige lo que añade el documento
+- **GIVEN** una sesión nueva, una extracción de los adjuntos que devuelve un equipo de 6 y una extracción del mensaje que devuelve un equipo de 3
+- **WHEN** se completa el turno
+- **THEN** `assumed_team_size` es 3
+
+#### Scenario: Dos consultas de extracción con adjuntos
+- **WHEN** se completa un turno con un adjunto
+- **THEN** hay dos consultas de extracción: la primera lleva el bloque `<adjuntos>` y la segunda no
+- **AND** la memoria vigente de la segunda incluye lo que ha añadido la primera
+
+#### Scenario: Una consulta de extracción sin adjuntos
+- **WHEN** se completa un turno sin adjuntos
+- **THEN** hay una sola consulta de extracción, sin el bloque `<adjuntos>`
+
+#### Scenario: Falla la extracción de los adjuntos
+- **GIVEN** un turno con un adjunto cuya extracción de los adjuntos falla y cuya extracción del mensaje devuelve el nombre «Atlas»
+- **WHEN** se completa el turno
+- **THEN** la respuesta es 200, `project_name` es «Atlas» y se registra `session_memory_extraction_failed` con `source` `attachments`
+
+#### Scenario: Falla la extracción del mensaje
+- **GIVEN** un turno con un adjunto cuya extracción de los adjuntos devuelve la tecnología Laravel y cuya extracción del mensaje falla
+- **WHEN** se completa el turno
+- **THEN** la respuesta es 200 y la memoria tiene Laravel en `mentioned_technologies`
+
 ## MODIFIED Requirements
 
 ### Requirement: Actualización tras cada turno
-Tras cada turno con estimación, el sistema SHALL actualizar la memoria con los hechos que el usuario afirma en el mensaje de ese turno y con los que constan en sus adjuntos. Los obtiene con una consulta al LLM de salida estructurada que recibe solo la memoria vigente, ese mensaje y el texto de sus adjuntos, nunca la estimación. La respuesta del turno devuelve la memoria ya actualizada, y el turno siguiente compone su system prompt con ella.
+Tras cada turno con estimación, el sistema SHALL actualizar la memoria con los hechos del mensaje de ese turno y con los que constan en sus adjuntos. Los obtiene con consultas al LLM de salida estructurada, que reciben la memoria vigente y ese texto, nunca la estimación: una para los adjuntos, si los hay, y otra después para el mensaje solo. La respuesta del turno devuelve la memoria ya actualizada, y el turno siguiente compone su system prompt con ella.
 
 #### Scenario: Hechos del primer turno
 - **GIVEN** una sesión nueva y una extracción que devuelve el nombre «Atlas», un equipo de 3 personas y las tecnologías React y Django
@@ -58,14 +106,15 @@ Tras cada turno con estimación, el sistema SHALL actualizar la memoria con los 
 - **THEN** la consulta de extracción contiene la memoria vigente y el mensaje del usuario, y no contiene el texto de la estimación
 
 #### Scenario: Hechos de un adjunto
-- **GIVEN** una sesión nueva, un PDF cuyo texto contiene «El backend se hará con Laravel» y una extracción que devuelve la tecnología Laravel
+- **GIVEN** una sesión nueva, un PDF cuyo texto contiene «El backend se hará con Laravel» y una extracción de los adjuntos que devuelve la tecnología Laravel
 - **WHEN** se completa el primer turno con el `transcript` «Estima este proyecto» y ese PDF
-- **THEN** la consulta de extracción contiene «El backend se hará con Laravel»
+- **THEN** la consulta de extracción de los adjuntos contiene «El backend se hará con Laravel»
 - **AND** la respuesta tiene un `project_metadata` con Laravel en `mentioned_technologies` y `memory_updated` verdadero
 
 #### Scenario: Extracción de un turno con adjunto sin la estimación
 - **WHEN** se completa un turno con un adjunto
-- **THEN** la consulta de extracción contiene la memoria vigente, el mensaje del usuario y el texto del adjunto, y no contiene el texto de la estimación
+- **THEN** la consulta de extracción de los adjuntos contiene la memoria vigente, el mensaje del usuario y el texto del adjunto, y la del mensaje no contiene el texto del adjunto
+- **AND** ninguna de las dos contiene el texto de la estimación
 
 ### Requirement: Prioridad del usuario sobre el modelo
 Los hechos de la memoria SHALL proceder de los mensajes del usuario y de los documentos que adjunta. De la estimación solo se toma el nombre de su título `## Estimación: <nombre>`, y solo cuando `project_name` sigue vacío después de aplicar lo que diga el usuario en ese turno. Un nombre dado por el usuario sustituye siempre al anterior.
@@ -94,3 +143,20 @@ Los hechos de la memoria SHALL proceder de los mensajes del usuario y de los doc
 - **GIVEN** una sesión en la que el usuario no ha indicado el tamaño del equipo
 - **WHEN** se completa un turno cuya estimación recomienda un equipo de 4 personas
 - **THEN** `assumed_team_size` sigue siendo nulo
+
+### Requirement: Registro de la extracción sin valores
+El sistema SHALL registrar cada extracción correcta con un evento `session_memory_extracted` que incluye el proveedor, el modelo, los tokens, la latencia, el coste y si salió de la caché, y cada extracción fallida con un aviso `session_memory_extraction_failed` que incluye la causa. Los dos llevan `source`: `message` o `attachments`. Los eventos MUST NOT contener los valores de la memoria ni el texto del mensaje ni el de los adjuntos.
+
+#### Scenario: Extracción registrada
+- **GIVEN** un mensaje que contiene «Atlas» y una extracción que devuelve ese nombre
+- **WHEN** se completa el turno
+- **THEN** se emite `session_memory_extracted` con el proveedor, el modelo, los tokens, la latencia y el coste de la consulta
+- **AND** ningún registro contiene «Atlas»
+
+#### Scenario: Extracción fallida registrada
+- **WHEN** la extracción de un turno falla por un error del proveedor de categoría `timeout`
+- **THEN** se emite `session_memory_extraction_failed` con la causa `provider_error` y `error_type` `timeout`, en nivel WARNING
+
+#### Scenario: Origen de cada extracción
+- **WHEN** se completa un turno con un adjunto
+- **THEN** se emiten dos `session_memory_extracted`, el primero con `source` `attachments` y el segundo con `source` `message`

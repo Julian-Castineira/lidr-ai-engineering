@@ -32,7 +32,9 @@ context: |
   turnos y SESSION_MAX_HISTORY_CHARS caracteres). Memoria del proyecto (project_metadata,
   app/services/project_memory.py): el LLM extrae un delta con salida estructurada, del mensaje
   del usuario y del texto de sus adjuntos, y el código
-  lo fusiona de forma determinista; app/services/session_service.py orquesta el turno con un
+  lo fusiona de forma determinista; en un turno con adjuntos son dos consultas seguidas:
+  la de los adjuntos solo añade a la memoria (merge_additions) y la del mensaje, sobre el
+  resultado, se aplica entera; app/services/session_service.py orquesta el turno con un
   único punto de guardado. Adjuntos (app/services/attachments.py, sin importar FastAPI):
   extracción local del texto con pypdf y python-docx, en un hilo y con dos extracciones a la
   vez como máximo; tipo por extensión y firma; límites ATTACHMENTS_MAX_FILES,

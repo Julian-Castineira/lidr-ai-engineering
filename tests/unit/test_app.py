@@ -462,6 +462,8 @@ async def test_health_answers_while_the_extraction_of_a_turn_is_running(
         {
             "anthropic/claude-haiku-5-5": [
                 make_model_response("## Estimación: Portal\n\n**Total de horas:** 80"),
+                # Un turno con adjuntos extrae la memoria en dos consultas.
+                make_model_response(MemoryUpdate.empty().model_dump_json()),
                 make_model_response(MemoryUpdate.empty().model_dump_json()),
             ]
         }

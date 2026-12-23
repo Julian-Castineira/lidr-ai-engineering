@@ -8,9 +8,12 @@ porque la salida del modelo no es determinista: una regla que se cumple una de c
 no se cumple.
 
 Los tres últimos casos llevan un documento adjunto: hechos que solo constan en él, un mensaje
-que lo contradice y una instrucción escrita dentro del documento.
+que lo contradice y una instrucción escrita dentro del documento. Recorren las dos consultas
+de un turno con adjuntos, como el servicio: la de los adjuntos, que solo añade a la memoria
+(`merge_additions`), y la del mensaje sobre la memoria resultante, con toda la autoridad.
 
-Dieciséis extracciones, sin caché: menos de 0,02 USD con el modelo principal. Datos ficticios.
+Dieciséis ejecuciones y veintidós extracciones, sin caché: menos de 0,02 USD con el modelo
+principal. Datos ficticios.
 """
 
 from collections.abc import Callable
@@ -22,7 +25,7 @@ from structlog.testing import capture_logs
 from app.config import Settings
 from app.schemas.session import ExtractedAttachment, ProjectMetadata
 from app.services.llm_gateway import LLMGateway
-from app.services.project_memory import MemoryUpdate, extract_update, merge
+from app.services.project_memory import MemoryUpdate, extract_update, merge, merge_additions
 
 pytestmark = [pytest.mark.live, pytest.mark.anyio]
 
@@ -62,7 +65,7 @@ class Case:
     memory: ProjectMetadata
     message: str
     repeat: int
-    # Recibe el delta del modelo y la memoria ya fusionada.
+    # Recibe el delta que el modelo saca del mensaje y la memoria ya fusionada.
     check: Check
     attachments: tuple[ExtractedAttachment, ...] = ()
 
@@ -198,6 +201,15 @@ RUNS = [
 ]
 
 
+def changes(update: MemoryUpdate) -> dict[str, object]:
+    """Lo que un delta trae, sin sus campos vacíos."""
+    return {key: value for key, value in update.model_dump().items() if value not in (None, [])}
+
+
+def events(logs: list[dict[str, object]]) -> list[object]:
+    return [event["event"] for event in logs]
+
+
 def live_settings() -> Settings:
     settings = Settings()
     if settings.anthropic_api_key is None:
@@ -207,7 +219,10 @@ def live_settings() -> Settings:
 
 
 def test_evaluation_has_the_agreed_number_of_extractions() -> None:
-    assert len(RUNS) == 16
+    # Las ejecuciones con adjuntos hacen dos consultas: la de los adjuntos y la del mensaje.
+    extractions = sum(case.repeat * (2 if case.attachments else 1) for case in CASES)
+
+    assert (len(RUNS), extractions) == (16, 22)
 
 
 @pytest.mark.parametrize("case", RUNS)
@@ -215,24 +230,36 @@ async def test_extraction_case(case: Case) -> None:
     settings = live_settings()
     gateway = LLMGateway.from_settings(settings)
 
+    memory = case.memory
+    deltas: list[dict[str, object]] = []
     with capture_logs() as logs:
-        update = await extract_update(
-            case.memory,
-            case.message,
-            attachments=case.attachments,
-            gateway=gateway,
-            settings=settings,
-        )
+        if case.attachments:
+            # Como en el servicio: lo que sale de la consulta con el documento solo añade.
+            additions = await extract_update(
+                memory,
+                case.message,
+                attachments=case.attachments,
+                gateway=gateway,
+                settings=settings,
+            )
+            assert additions is not None, f"la extracción ha fallado: {events(logs)}"
+            deltas.append(changes(additions))
+            memory = merge_additions(memory, additions)
+        update = await extract_update(memory, case.message, gateway=gateway, settings=settings)
 
-    assert update is not None, f"la extracción ha fallado: {[event['event'] for event in logs]}"
-    merged = merge(case.memory, update)
-    (extraction,) = [event for event in logs if event["event"] == "session_memory_extracted"]
-    changed = {key: value for key, value in update.model_dump().items() if value not in (None, [])}
-    print(
-        f"\n{case.name}: {extraction['latency_ms']:.0f} ms, "
-        f"{extraction['input_tokens']} in / {extraction['output_tokens']} out, "
-        f"{extraction['cost_usd']:.5f} USD | {extraction['provider']}/{extraction['model']}\n"
-        f"  delta: {changed}\n  alcance: {merged.agreed_scope}"
-    )
-    assert extraction["provider"] == "anthropic"
-    assert case.check(update, merged), f"delta inesperado: {changed}"
+    assert update is not None, f"la extracción ha fallado: {events(logs)}"
+    deltas.append(changes(update))
+    merged = merge(memory, update)
+    extractions = [event for event in logs if event["event"] == "session_memory_extracted"]
+    assert len(extractions) == len(deltas)
+    print(f"\n{case.name}:")
+    for extraction, delta in zip(extractions, deltas, strict=True):
+        print(
+            f"  [{extraction['source']}] {extraction['latency_ms']:.0f} ms, "
+            f"{extraction['input_tokens']} in / {extraction['output_tokens']} out, "
+            f"{extraction['cost_usd']:.5f} USD | {extraction['provider']}/{extraction['model']}\n"
+            f"    delta: {delta}"
+        )
+        assert extraction["provider"] == "anthropic"
+    print(f"  memoria: {merged.model_dump(exclude_defaults=True)}")
+    assert case.check(update, merged), f"deltas inesperados: {deltas}"

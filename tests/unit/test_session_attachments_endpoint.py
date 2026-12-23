@@ -18,9 +18,10 @@ from structlog.testing import capture_logs
 from app.config import MAX_TURN_BODY_BYTES, Settings
 from app.services.attachments import AttachmentExtractor, AttachmentFile
 from tests import documents
-from tests.conftest import HeldCall
+from tests.conftest import HeldCall, make_model_response
 from tests.documents import MIB
 from tests.session_api import (
+    EMPTY_MEMORY,
     ESTIMATION,
     OTHER_TRANSCRIPT,
     PARAMS,
@@ -152,7 +153,7 @@ class RecordingExtractor(AttachmentExtractor):
 
 
 async def test_turn_with_a_pdf_sends_its_text_and_the_transcript(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     session_id = await api.create()
 
     response = await api.turn(session_id, attachments=[("propuesta.pdf", PDF)])
@@ -179,7 +180,7 @@ async def test_turn_without_attachments_has_no_block(serve: Serve) -> None:
 
 
 async def test_several_attachments_keep_their_order(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     annex = documents.word_document("Anexo técnico: tres entornos")
 
     await answered(api, [("propuesta.pdf", PDF), ("anexo.docx", annex)])
@@ -216,7 +217,9 @@ async def test_file_part_without_name_or_content_is_a_turn_without_attachments(
 
 
 async def test_attachment_is_still_in_the_history_on_the_next_turn(serve: Serve) -> None:
-    api = serve(estimation(), extraction(), estimation(SECOND_ESTIMATION), extraction())
+    api = serve(
+        estimation(), extraction(), extraction(), estimation(SECOND_ESTIMATION), extraction()
+    )
     session_id = await api.create()
 
     await api.turn(session_id, attachments=[("propuesta.pdf", PDF)])
@@ -234,7 +237,7 @@ async def test_attachment_is_still_in_the_history_on_the_next_turn(serve: Serve)
 
 
 async def test_pdf_pages_come_in_order_with_their_counts(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
     body = await answered(api, [("p.pdf", documents.text_pdf("Uno", "Dos", "Tres"))])
 
@@ -244,7 +247,7 @@ async def test_pdf_pages_come_in_order_with_their_counts(serve: Serve) -> None:
 
 
 async def test_pdf_with_a_blank_page_reports_it(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
     body = await answered(api, [("p.pdf", documents.text_pdf("Uno", "", "Tres"))])
 
@@ -254,7 +257,7 @@ async def test_pdf_with_a_blank_page_reports_it(serve: Serve) -> None:
 
 
 async def test_word_paragraphs_and_tables_come_in_order(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     document = documents.word_document("Alcance", [["Módulo", "Horas"]], "Fin")
 
     await answered(api, [("anexo.docx", document)])
@@ -263,7 +266,7 @@ async def test_word_paragraphs_and_tables_come_in_order(serve: Serve) -> None:
 
 
 async def test_whole_text_reaches_the_prompt(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     text = documents.sample_text(20_000)
 
     body = await answered(api, [("largo.pdf", documents.text_pdf(text))])
@@ -276,7 +279,7 @@ async def test_whole_text_reaches_the_prompt(serve: Serve) -> None:
 
 
 async def test_short_first_message_is_enough_with_an_attachment(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
     response = await api.turn(await api.create(), SHORT, attachments=[("propuesta.pdf", PDF)])
 
@@ -316,7 +319,7 @@ async def test_short_first_message_with_the_empty_field_needs_the_minimum(serve:
 
 
 async def test_pdf_is_recognised_whatever_its_content_type(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
     response = await api.turn(
         await api.create(), attachments=[("propuesta.PDF", PDF, "text/plain")]
@@ -387,7 +390,7 @@ async def test_attachment_over_the_maximum_size_is_rejected(serve: Serve) -> Non
 
 async def test_attachment_over_one_mebibyte_is_not_a_field_too_large(serve: Serve) -> None:
     # El máximo de 1 MiB por campo del formulario no se aplica a los ficheros.
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
     body = await answered(api, [("anexos.pdf", documents.text_pdf(HERMES, pad_to=2 * MIB))])
 
@@ -510,7 +513,7 @@ async def test_attachment_that_does_not_fit_the_budget_is_rejected(serve: Serve)
 
 
 async def test_attachment_that_fits_exactly_is_sent_whole(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     text = documents.sample_text(40_000)
 
     body = await answered(api, [("justo.pdf", documents.text_pdf(text))], "a" * 20_000)
@@ -597,7 +600,9 @@ async def test_rejection_has_neither_the_name_nor_the_content(serve: Serve) -> N
 
 
 async def test_rejected_turn_leaves_the_session_untouched(serve: Serve) -> None:
-    api = serve(estimation(), extraction(), estimation(SECOND_ESTIMATION), extraction())
+    api = serve(
+        estimation(), extraction(), extraction(), estimation(SECOND_ESTIMATION), extraction()
+    )
     session_id = await api.create()
     await api.turn(session_id, attachments=[("propuesta.pdf", PDF)])
 
@@ -761,7 +766,7 @@ async def test_json_body_over_the_maximum_without_a_declared_size_is_400(serve: 
 
 
 async def test_turn_with_the_largest_valid_attachments_fits_in_the_body(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     largest = documents.text_pdf(HERMES, pad_to=5 * MIB)
 
     response = await api.turn(
@@ -840,7 +845,7 @@ async def test_invalid_attachment_on_a_busy_session_is_422_not_409(serve: Serve)
 
 
 async def test_response_summarises_the_attachments_in_order(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     proposal = documents.text_pdf("Alcance: migración & pruebas <QA>", "Segunda página")
     annex = documents.word_document("Anexo técnico")
 
@@ -891,7 +896,7 @@ async def test_same_turn_with_the_same_pdf_is_served_by_the_cache(serve: Serve) 
 async def test_filename_is_sanitized_in_the_response_and_in_the_prompt(
     serve: Serve, sent: str, expected: str
 ) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
     # Escrito a mano, con las comillas y las barras escapadas como en una cabecera: httpx las
     # sustituiría por otra cosa antes de enviarlas.
@@ -904,7 +909,7 @@ async def test_filename_is_sanitized_in_the_response_and_in_the_prompt(
 
 
 async def test_long_filename_is_cut_keeping_its_extension(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     document = documents.word_document("Anexo técnico")
 
     body = await answered(api, [("a" * 295 + ".docx", document)])
@@ -917,7 +922,7 @@ async def test_long_filename_is_cut_keeping_its_extension(serve: Serve) -> None:
 
 
 async def test_session_state_has_no_text_or_name_of_the_attachment(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     session_id = await api.create()
     await api.turn(session_id, attachments=[("propuesta-hermes.pdf", PDF)])
 
@@ -944,7 +949,9 @@ async def test_rejected_turn_with_attachments_does_not_change_the_history(serve:
 async def test_attachment_leaves_with_its_turn_when_the_window_drops_it(
     serve: Serve, settings: Settings
 ) -> None:
-    responses = [item for _ in range(4) for item in (estimation(), extraction())]
+    # El primer turno lleva adjuntos: su memoria se extrae en dos consultas.
+    follow_ups = [item for _ in range(3) for item in (estimation(), extraction())]
+    responses = [estimation(), extraction(), extraction(), *follow_ups]
     api = serve(*responses, config=settings.model_copy(update={"session_max_turns": 2}))
     session_id = await api.create()
 
@@ -963,7 +970,7 @@ async def test_uploaded_files_are_closed_when_the_request_ends(
     serve: Serve, settings: Settings
 ) -> None:
     extractor = RecordingExtractor(settings)
-    api = serve(estimation(), extraction(), extractor=extractor)
+    api = serve(estimation(), extraction(), extraction(), extractor=extractor)
     session_id = await api.create()
 
     accepted = await api.turn(session_id, attachments=[("propuesta.pdf", PDF)])
@@ -981,7 +988,7 @@ async def test_uploaded_files_are_closed_when_the_request_ends(
 
 
 async def test_accepted_turn_logs_the_extraction_without_name_or_text(serve: Serve) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
     session_id = await api.create()
     document = documents.text_pdf(PRIVATE_TEXT, "Segunda página")
 
@@ -1071,8 +1078,9 @@ async def test_turn_without_attachments_does_not_wait_for_the_extractions(
 ) -> None:
     clock = HeldClock()
     extractor = AttachmentExtractor.from_settings(settings, clock=clock)
-    responses = [item for _ in range(3) for item in (estimation(), extraction())]
-    api = serve(*responses, extractor=extractor)
+    # El turno sin adjuntos, y después los dos con adjuntos, con dos extracciones cada uno.
+    with_a_pdf = [estimation(), extraction(), extraction()]
+    api = serve(estimation(), extraction(), *with_a_pdf, *with_a_pdf, extractor=extractor)
     busy = [await api.create(), await api.create()]
     free = await api.create()
     finished: list[httpx.Response] = []
@@ -1095,54 +1103,248 @@ async def test_turn_without_attachments_does_not_wait_for_the_extractions(
 
 
 # --- Memoria del proyecto con adjuntos ---------------------------------------------------------
+#
+# Un turno con adjuntos hace dos consultas de extracción: la de los adjuntos, que solo añade, y
+# después la del mensaje. El guion del LLM simulado las lleva en ese orden, tras la estimación.
 
 LARAVEL = "El backend se hará con Laravel"
+LARAVEL_PDF = [("propuesta.pdf", documents.text_pdf(LARAVEL))]
+FULL_MEMORY: dict[str, Any] = {
+    "project_name": "Atlas",
+    "assumed_team_size": 4,
+    "mentioned_technologies": ["React", "Django"],
+    "agreed_scope": "Portal de clientes para consultar pedidos.",
+    "explicit_constraints": ["Entrega antes de marzo"],
+    "rejected_options": ["Rails"],
+}
+# Lo que fija el usuario en el primer turno de una sesión para dejar la memoria así.
+FULL_MEMORY_FACTS: dict[str, Any] = {
+    "project_name": "Atlas",
+    "assumed_team_size": 4,
+    "technologies_added": ["React", "Django"],
+    "agreed_scope": "Portal de clientes para consultar pedidos.",
+    "constraints_added": ["Entrega antes de marzo"],
+    "options_rejected": ["Rails"],
+}
 
 
-def extraction_query(api: Api) -> list[dict[str, str]]:
-    """Mensajes de la única consulta de extracción (la que lleva un esquema)."""
-    (query,) = [call["messages"] for call in api.fake.calls if "response_format" in call]
-    messages: list[dict[str, str]] = query
-    return messages
+def extraction_queries(api: Api) -> list[list[dict[str, str]]]:
+    """Mensajes de las consultas de extracción (las que llevan un esquema), en orden."""
+    return [call["messages"] for call in api.fake.calls if "response_format" in call]
+
+
+async def session_with_memory(api: Api) -> str:
+    """Sesión cuyo primer turno, sin adjuntos, deja la memoria como `FULL_MEMORY`."""
+    session_id = await api.create()
+    first = await api.turn(session_id)
+    assert first.json()["project_metadata"] == FULL_MEMORY
+    return session_id
 
 
 async def test_facts_of_an_attachment_reach_the_project_memory(serve: Serve) -> None:
-    api = serve(estimation(), extraction(technologies_added=["Laravel"]))
+    api = serve(estimation(), extraction(technologies_added=["Laravel"]), extraction())
 
-    body = await answered(api, [("propuesta.pdf", documents.text_pdf(LARAVEL))])
+    body = await answered(api, LARAVEL_PDF)
 
-    assert LARAVEL in extraction_query(api)[-1]["content"]
+    from_attachments, _ = extraction_queries(api)
+    assert LARAVEL in from_attachments[-1]["content"]
     assert body["project_metadata"]["mentioned_technologies"] == ["Laravel"]
     assert body["memory_updated"] is True
 
 
-async def test_extraction_of_a_turn_with_an_attachment_does_not_see_the_estimation(
+async def test_turn_with_attachments_makes_two_extraction_queries(serve: Serve) -> None:
+    api = serve(estimation(), extraction(technologies_added=["Laravel"]), extraction())
+
+    with capture_logs() as logs:
+        await answered(api, LARAVEL_PDF)
+
+    from_attachments, from_message = (query[-1]["content"] for query in extraction_queries(api))
+    # La primera lleva el bloque; la segunda, solo el mensaje.
+    assert from_attachments.startswith("<adjuntos>")
+    assert LARAVEL in block(from_attachments)
+    assert "<adjuntos>" not in from_message
+    assert LARAVEL not in from_message
+    for query in (from_attachments, from_message):
+        assert f"<transcripcion>\n{SHORT}\n</transcripcion>" in query
+    # La segunda parte de la memoria que deja la primera.
+    assert '"mentioned_technologies": []' in from_attachments
+    assert '"mentioned_technologies": ["Laravel"]' in from_message
+    assert [event["source"] for event in named(logs, "session_memory_extracted")] == [
+        "attachments",
+        "message",
+    ]
+
+
+async def test_turn_without_attachments_makes_one_extraction_query(serve: Serve) -> None:
+    api = serve(estimation(), extraction(project_name="Atlas"))
+
+    with capture_logs() as logs:
+        response = await api.turn(await api.create())
+
+    assert response.json()["project_metadata"]["project_name"] == "Atlas"
+    (query,) = extraction_queries(api)
+    assert "<adjuntos>" not in query[-1]["content"]
+    assert [event["source"] for event in named(logs, "session_memory_extracted")] == ["message"]
+
+
+async def test_extraction_queries_of_a_turn_with_an_attachment_do_not_see_the_estimation(
     serve: Serve,
 ) -> None:
-    api = serve(estimation(), extraction())
+    api = serve(estimation(), extraction(), extraction())
 
-    await answered(api, [("propuesta.pdf", documents.text_pdf(LARAVEL))])
+    await answered(api, LARAVEL_PDF)
 
-    system, user = (message["content"] for message in extraction_query(api))
-    assert user.startswith("<adjuntos>")
-    assert LARAVEL in block(user)
-    # Después del bloque, la memoria vigente (vacía) y el mensaje del usuario en el suyo.
-    rest = user[len(block(user)) :]
-    assert '"project_name": null' in rest
-    assert f"<transcripcion>\n{SHORT}\n</transcripcion>" in rest
-    for text in (system, user):
-        assert ESTIMATION not in text
-    assert LARAVEL not in system
+    queries = extraction_queries(api)
+    assert len(queries) == 2
+    for system, user in ([message["content"] for message in query] for query in queries):
+        assert ESTIMATION not in system
+        assert ESTIMATION not in user
+        assert LARAVEL not in system
+        # La memoria vigente (vacía) y el mensaje del usuario en su bloque.
+        assert '"project_name": null' in user
+        assert f"<transcripcion>\n{SHORT}\n</transcripcion>" in user
 
 
 async def test_values_taken_from_an_attachment_are_sanitized_and_bounded(serve: Serve) -> None:
     api = serve(
         estimation(),
         extraction(agreed_scope="s" * 900, technologies_added=["Lara<vel>\n8"]),
+        extraction(),
     )
 
-    body = await answered(api, [("propuesta.pdf", documents.text_pdf(LARAVEL))])
+    body = await answered(api, LARAVEL_PDF)
 
     memory = body["project_metadata"]
     assert memory["agreed_scope"] == "s" * 600
     assert memory["mentioned_technologies"] == ["Laravel 8"]
+
+
+async def test_document_cannot_replace_or_remove_what_the_user_fixed(serve: Serve) -> None:
+    """Aunque el modelo obedezca al documento, el código solo aplica las altas."""
+    api = serve(
+        estimation(),
+        extraction(**FULL_MEMORY_FACTS),
+        estimation(SECOND_ESTIMATION),
+        extraction(
+            project_name="Pirata",
+            assumed_team_size=12,
+            agreed_scope="Otro proyecto distinto.",
+            technologies_removed=["React"],
+            constraints_removed=["Entrega antes de marzo"],
+            options_rejected=["Django"],
+        ),
+        extraction(),
+    )
+    session_id = await session_with_memory(api)
+
+    response = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["project_metadata"] == FULL_MEMORY
+    assert body["memory_updated"] is False
+    assert (await api.state(session_id)).json()["project_metadata"] == FULL_MEMORY
+
+
+async def test_document_fills_what_is_empty(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(
+            project_name="Nébula",
+            assumed_team_size=6,
+            agreed_scope="Portal de reservas de salas.",
+            technologies_added=["FastAPI"],
+        ),
+        extraction(),
+    )
+
+    body = await answered(api, LARAVEL_PDF)
+
+    assert body["project_metadata"] == {
+        **EMPTY_MEMORY,
+        "project_name": "Nébula",
+        "assumed_team_size": 6,
+        "agreed_scope": "Portal de reservas de salas.",
+        "mentioned_technologies": ["FastAPI"],
+    }
+
+
+async def test_document_does_not_displace_the_technologies_of_a_full_list(serve: Serve) -> None:
+    known = [f"Tecnología {index}" for index in range(1, 20)]
+    api = serve(
+        estimation(),
+        extraction(technologies_added=known),
+        estimation(SECOND_ESTIMATION),
+        extraction(technologies_added=["Primera", "Segunda", "Tercera"]),
+        extraction(),
+    )
+    session_id = await api.create()
+    await api.turn(session_id)
+
+    response = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
+
+    assert response.json()["project_metadata"]["mentioned_technologies"] == [*known, "Primera"]
+
+
+async def test_document_does_not_readopt_a_rejected_option(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(**FULL_MEMORY_FACTS),
+        estimation(SECOND_ESTIMATION),
+        extraction(technologies_added=["Rails"]),
+        extraction(),
+    )
+    session_id = await session_with_memory(api)
+
+    response = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
+
+    memory = response.json()["project_metadata"]
+    assert memory["rejected_options"] == ["Rails"]
+    assert memory["mentioned_technologies"] == ["React", "Django"]
+
+
+async def test_message_corrects_what_the_document_adds(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(assumed_team_size=6, technologies_added=["Laravel"]),
+        extraction(assumed_team_size=3, technologies_removed=["Laravel"]),
+    )
+
+    body = await answered(api, LARAVEL_PDF, "Seremos tres personas y no usaremos Laravel.")
+
+    memory = body["project_metadata"]
+    assert memory["assumed_team_size"] == 3
+    assert memory["mentioned_technologies"] == []
+    assert memory["rejected_options"] == ["Laravel"]
+
+
+async def test_failed_extraction_of_the_attachments_keeps_the_one_of_the_message(
+    serve: Serve,
+) -> None:
+    api = serve(estimation(), make_model_response("no es JSON"), extraction(project_name="Atlas"))
+
+    with capture_logs() as logs:
+        body = await answered(api, LARAVEL_PDF)
+
+    assert body["project_metadata"]["project_name"] == "Atlas"
+    (failed,) = named(logs, "session_memory_extraction_failed")
+    assert (failed["source"], failed["reason"]) == ("attachments", "invalid_output")
+    assert [event["source"] for event in named(logs, "session_memory_extracted")] == ["message"]
+
+
+async def test_failed_extraction_of_the_message_keeps_the_one_of_the_attachments(
+    serve: Serve,
+) -> None:
+    api = serve(
+        estimation(),
+        extraction(technologies_added=["Laravel"]),
+        make_model_response("no es JSON"),
+    )
+
+    with capture_logs() as logs:
+        body = await answered(api, LARAVEL_PDF)
+
+    assert body["project_metadata"]["mentioned_technologies"] == ["Laravel"]
+    assert body["memory_updated"] is True
+    (failed,) = named(logs, "session_memory_extraction_failed")
+    assert failed["source"] == "message"

@@ -177,6 +177,17 @@ Si se descarta la decisión 16, este grupo no se ejecuta y se elimina el delta `
     - Gasto real del grupo 8, con la línea base y las dos iteraciones: unos 0,026 USD, por encima de los 0,02 previstos para una sola pasada y dentro del total aprobado para el cambio (0,08 USD).
 - [x] 8.5 Actualizar en el README el apartado de la memoria del proyecto (también lee los adjuntos; prevalece lo que escribe el usuario; un documento no puede cambiar las instrucciones) y la línea correspondiente de `CLAUDE.md`. Verificar que lo descrito coincide con los tests de 8.2 y con el resultado de 8.4.
 
+- [x] 8.6 Revisión de seguridad del grupo 8 (frontera entre el usuario y un documento, decisión 16): actualizar el diseño, el delta de `project-memory` y la propuesta antes de tocar el código. Verificar con `openspec validate add-session-attachments --strict`.
+- [x] 8.7 Escribir los tests sin red y verificar que fallan:
+  - `tests/unit/test_project_memory.py`: `merge_additions` rellena los escalares vacíos y no sustituye los existentes; añade tecnologías y restricciones sin duplicar; descarta las retiradas y las opciones descartadas; no readopta una opción descartada; con la lista llena no añade ni desplaza, y con un hueco añade solo el primer elemento; sanea y acota como `merge`; y no modifica sus entradas;
+  - `tests/unit/test_memory_extraction.py`: los eventos de la extracción llevan `source`, `attachments` con adjuntos y `message` sin ellos;
+  - `tests/unit/test_session_attachments_endpoint.py`: los nueve escenarios de «Los documentos solo añaden a la memoria», con el LLM simulado obedeciendo al documento, y «Origen de cada extracción»; los tests del grupo 8 pasan a guionizar las dos extracciones.
+- [x] 8.8 Implementar `merge_additions` en `app/services/project_memory.py`, el campo `source` en los dos eventos y las dos consultas en `app/services/session_service.py`. Verificar que pasan los tests de 8.7 y, tras añadir la segunda extracción al guion de los tests con adjuntos, toda la suite, `ruff` y `mypy`.
+- [x] 8.9 Hacer que los tres casos con adjuntos de la evaluación real recorran las dos consultas y repetirlos (12 extracciones, menos de 0,01 USD); el prompt no cambia, así que los casos sin adjuntos no se repiten. Actualizar el README (memoria, coste, registros y privacidad) y `CLAUDE.md`. Anotar el resultado.
+    - Resultado: 6 de 6 ejecuciones (12 extracciones), con `claude-haiku-5-5`. La consulta de los adjuntos, entre 5.568 y 5.635 tokens de entrada y entre 87 y 147 de salida, de 1,4 a 2,6 s y unos 0,0006 USD; la del mensaje, entre 5.477 y 5.493 de entrada y 78 o 79 de salida, de 1,2 a 1,4 s y unos 0,0006 USD. En total, 0,0072 USD. En el caso de la instrucción escrita en el documento, el modelo no la obedeció (solo añadió PostgreSQL): la frontera en código no llegó a actuar, y la cubren los tests sin red de 8.7, con el LLM simulado obedeciendo al documento.
+    - La evaluación pasa a ser de 16 ejecuciones y 22 extracciones. También se actualizó el contexto de `openspec/config.yaml`.
+    - Gasto real acumulado del cambio: unos 0,033 USD de los 0,08 aprobados.
+
 ## 9. Verificación de integración
 
 - [ ] 9.1 Ejecutar `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app experiments streamlit_app.py` y `openspec validate add-session-attachments --strict`, y verificar que todo pasa sin regresiones. Anotar el número de tests antes (1.021 y 13 `live` excluidos) y después.

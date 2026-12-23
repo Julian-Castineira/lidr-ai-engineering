@@ -186,6 +186,8 @@ def test_turn_with_an_attachment_logs_its_counts_and_neither_its_name_nor_its_te
 ) -> None:
     json_debug_app.script[PRIMARY] = [
         make_model_response(ESTIMATION),
+        # Un turno con adjuntos extrae la memoria en dos consultas.
+        make_model_response(MEMORY_UPDATE),
         make_model_response(MEMORY_UPDATE),
     ]
     pdf = documents.text_pdf(ATTACHMENT_TEXT)

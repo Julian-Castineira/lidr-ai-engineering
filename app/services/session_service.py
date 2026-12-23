@@ -15,7 +15,13 @@ from app.prompts.loader import PromptLoader, render_session_prompt
 from app.schemas.session import ProjectMetadata, TurnRequest
 from app.services.estimation_service import EstimationOutcome, query_estimation
 from app.services.llm_gateway import LLMGateway
-from app.services.project_memory import changed_fields, extract_update, merge, with_title_name
+from app.services.project_memory import (
+    changed_fields,
+    extract_update,
+    merge,
+    merge_additions,
+    with_title_name,
+)
 from app.services.schemas import ChatMessage, QueryError
 from app.services.sessions import Session, SessionStore
 
@@ -103,20 +109,34 @@ async def _updated_memory(
     settings: Settings,
     loader: PromptLoader | None,
 ) -> ProjectMetadata:
-    """Memoria tras el turno: los hechos del mensaje y de sus adjuntos y, si falta, el nombre
+    """Memoria tras el turno: los hechos de sus adjuntos y de su mensaje y, si falta, el nombre
     del título.
 
-    La extracción recibe el texto del usuario y el de sus documentos, no el mensaje renderizado
-    ni la estimación. De la estimación solo se usa el título, después de aplicar lo que diga
-    el usuario.
+    Con adjuntos hay dos extracciones, una detrás de otra. La primera lee los documentos y
+    su resultado solo se añade a la memoria: un documento puede venir de un tercero y no debe
+    poder retirar ni sustituir lo que fijó el usuario, obedezca o no el modelo a lo que diga.
+    La segunda lee solo el mensaje, sobre la memoria que deja la primera, y se aplica sin
+    limitaciones: el usuario tiene la última palabra, también sobre lo que acaba de añadir
+    su documento. Si una falla, se aplica la otra.
+
+    Ninguna recibe el mensaje renderizado ni la estimación, de la que solo se usa el título,
+    después de aplicar lo que diga el usuario.
     """
+    memory = current
+    if turn.attachments:
+        additions = await extract_update(
+            memory,
+            turn.transcript,
+            attachments=turn.attachments,
+            gateway=gateway,
+            settings=settings,
+            loader=loader,
+        )
+        if additions is not None:
+            memory = merge_additions(memory, additions)
     update = await extract_update(
-        current,
-        turn.transcript,
-        attachments=turn.attachments,
-        gateway=gateway,
-        settings=settings,
-        loader=loader,
+        memory, turn.transcript, gateway=gateway, settings=settings, loader=loader
     )
-    memory = current if update is None else merge(current, update)
+    if update is not None:
+        memory = merge(memory, update)
     return with_title_name(memory, estimation)

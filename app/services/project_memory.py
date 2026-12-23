@@ -5,7 +5,11 @@ puro que sanea cada texto, aplica los límites y resuelve las rectificaciones. A
 puede probar sin red y dos proveedores que clasifican distinto un mismo mensaje («descartamos
 Rails» como tecnología retirada o como opción rechazada) dejan la misma memoria.
 
-Los hechos proceden de los mensajes del usuario y de los documentos que adjunta. De la
+Los hechos proceden de los mensajes del usuario y de los documentos que adjunta, con distinta
+autoridad: lo que sale de un documento solo se añade (`merge_additions`); retirar, sustituir o
+descartar un hecho es cosa del mensaje del usuario (`merge`). Esa frontera la pone el código y
+no el prompt, porque un documento puede venir de un tercero y la memoria vuelve al system
+prompt de los turnos siguientes. De la
 estimación solo se toma el nombre de su título, y solo cuando el proyecto aún no tiene nombre
 (`with_title_name`): un supuesto del modelo que entrara en la memoria volvería a él en el turno
 siguiente como hecho acordado.
@@ -44,6 +48,8 @@ from app.services.schemas import OutputSchema, QueryError, result_metrics
 logger = structlog.get_logger(__name__)
 
 ExtractionFailure = Literal["provider_error", "truncated", "invalid_output"]
+# De qué procede una extracción: del mensaje del usuario solo, o también de sus adjuntos.
+ExtractionSource = Literal["message", "attachments"]
 
 # Título que exige el formato de salida del prompt de estimación: `## Estimación: <nombre>`.
 # Los espacios no incluyen el salto de línea: el nombre debe estar en la línea del título.
@@ -123,12 +129,16 @@ async def extract_update(
     documentos que adjunta, nunca la estimación. La consulta pasa por la pasarela: reintentos,
     respaldo y caché, con el esquema en la clave.
 
+    Quien llama decide cómo se aplica el resultado: el de una consulta con adjuntos, solo como
+    alta (`merge_additions`). Los eventos dicen de qué procede la extracción (`source`).
+
     Devuelve `None`, sin lanzar, si la extracción falla: error del proveedor o negativa
     (`provider_error`), salida cortada por el límite de tokens (`truncated`) o salida que no
     cumple el esquema (`invalid_output`). Los eventos llevan métricas y la causa, nunca la
     memoria, el mensaje ni la salida del modelo.
     """
     settings = settings or get_settings()
+    source: ExtractionSource = "attachments" if attachments else "message"
     system, user = render_memory_prompt(current, message, attachments=attachments, loader=loader)
     result = await gateway.acomplete(
         [{"role": "user", "content": user}],
@@ -138,30 +148,41 @@ async def extract_update(
         output_schema=MEMORY_UPDATE_SCHEMA,
     )
     if isinstance(result, QueryError):
-        _log_failure("provider_error", error_type=result.error_type, status_code=result.status_code)
+        _log_failure(
+            "provider_error",
+            source,
+            error_type=result.error_type,
+            status_code=result.status_code,
+        )
         return None
 
     metrics = result_metrics(result)
     if result.stop_reason == "length":
         # Con el límite de tokens alcanzado el JSON está cortado o incompleto: no se usa.
-        _log_failure("truncated", **metrics)
+        _log_failure("truncated", source, **metrics)
         return None
     try:
         update = MemoryUpdate.model_validate_json(result.content)
     except ValidationError as exc:
         # Solo los tipos de error: el mensaje de Pydantic incluye los valores recibidos.
         error_types = sorted({error["type"] for error in exc.errors(include_input=False)})
-        _log_failure("invalid_output", validation_errors=error_types, **metrics)
+        _log_failure("invalid_output", source, validation_errors=error_types, **metrics)
         return None
 
-    logger.info("session_memory_extracted", **metrics, prompt_version=PROJECT_MEMORY_PROMPT_VERSION)
+    logger.info(
+        "session_memory_extracted",
+        source=source,
+        **metrics,
+        prompt_version=PROJECT_MEMORY_PROMPT_VERSION,
+    )
     return update
 
 
-def _log_failure(reason: ExtractionFailure, **fields: object) -> None:
+def _log_failure(reason: ExtractionFailure, source: ExtractionSource, **fields: object) -> None:
     logger.warning(
         "session_memory_extraction_failed",
         reason=reason,
+        source=source,
         prompt_version=PROJECT_MEMORY_PROMPT_VERSION,
         **fields,
     )
@@ -253,6 +274,48 @@ def merge(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMetadata:
         explicit_constraints=constraints[-MAX_CONSTRAINTS:],
         rejected_options=rejected_options[-MAX_REJECTED_OPTIONS:],
     )
+
+
+def merge_additions(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMetadata:
+    """Aplica de un delta solo lo que añade: es lo máximo que puede hacer un documento adjunto.
+
+    Un documento puede venir de un tercero, así que lo que el modelo extrae de él no toca lo que
+    ya está en la memoria, obedezca o no el modelo a lo que el documento diga:
+
+    - Un escalar solo rellena un campo vacío; nunca sustituye a uno existente.
+    - Tecnologías y restricciones se añaden mientras su lista tenga hueco, en su orden: un
+      elemento nuevo no desplaza a uno anterior.
+    - Las retiradas y las opciones descartadas se ignoran, y una tecnología que el usuario
+      descartó no vuelve a adoptarse.
+
+    El resto (saneado, límites de longitud, duplicados) lo hace `merge`.
+    """
+    known = {_technology_key(item) for item in current.mentioned_technologies}
+    rejected = {_technology_key(item) for item in current.rejected_options}
+    technologies = [
+        item
+        for item in _unique(_clean_items(update.technologies_added, MAX_TECHNOLOGY_CHARS))
+        if _technology_key(item) not in known | rejected
+    ]
+    held = _keys(current.explicit_constraints)
+    constraints = [
+        item
+        for item in _unique(_clean_items(update.constraints_added, MAX_CONSTRAINT_CHARS))
+        if _key(item) not in held
+    ]
+    free_technologies = max(MAX_TECHNOLOGIES - len(current.mentioned_technologies), 0)
+    free_constraints = max(MAX_CONSTRAINTS - len(current.explicit_constraints), 0)
+    additions = MemoryUpdate(
+        project_name=update.project_name if current.project_name is None else None,
+        assumed_team_size=(update.assumed_team_size if current.assumed_team_size is None else None),
+        agreed_scope=update.agreed_scope if current.agreed_scope is None else None,
+        technologies_added=technologies[:free_technologies],
+        technologies_removed=[],
+        constraints_added=constraints[:free_constraints],
+        constraints_removed=[],
+        options_rejected=[],
+    )
+    return merge(current, additions)
 
 
 def name_from_title(estimation: str) -> str | None:
