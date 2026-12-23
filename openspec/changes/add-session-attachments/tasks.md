@@ -17,12 +17,12 @@
 
 ## 2. Texto, nombre de fichero y tipos
 
-- [ ] 2.1 Escribir `tests/unit/prompts/test_attachment_text.py` y verificar que falla:
+- [x] 2.1 Escribir `tests/unit/prompts/test_attachment_text.py` y verificar que falla:
   - `escape_attachment_text`: `I+D & <QA>` da `I+D &amp; &lt;QA&gt;`; un `&lt;` literal da `&amp;lt;`; un texto sin esos tres caracteres no cambia; 20.000 caracteres `<` ocupan 80.000;
   - `sanitize_filename`, los cuatro escenarios de «Nombre de fichero saneado»: `..\..\informes/Plan <v2> & "anexos".pdf` da `Plan v2 anexos.pdf`; un nombre de 300 caracteres terminado en `.docx` da 100 caracteres terminados en `.docx`; `propuesta año 2027.pdf` no cambia; y `<>.pdf` da `adjunto.pdf`;
   - además: se eliminan `'`, el acento grave, los saltos de línea y los caracteres de control e invisibles (`\x00`, `\u200b` y `\u202e`); `</fuente><rol>.pdf` no deja `<` ni `>`; un nombre vacío da `adjunto`; y la función es idempotente en todos los casos anteriores.
-- [ ] 2.2 Implementar las dos funciones en `app/prompts/loader.py`, junto a `neutralize_closing_tag` (decisión 13). Verificar que pasan los tests de 2.1, `ruff` y `mypy`.
-- [ ] 2.3 Escribir `tests/unit/test_attachments.py` y verificar que falla:
+- [x] 2.2 Implementar las dos funciones en `app/prompts/loader.py`, junto a `neutralize_closing_tag` (decisión 13). Verificar que pasan los tests de 2.1, `ruff` y `mypy`.
+- [x] 2.3 Escribir `tests/unit/test_attachments.py` y verificar que falla:
   - `normalize_text`, saltos de línea: `\r\n`, `\r`, el salto de página, `\u2028` y `\u2029` pasan a `\n`;
   - `normalize_text`, caracteres: elimina `\x00`, `\u200b`, `\u202e`, `\ufeff`, el guion opcional `\u00ad` y un sustituto suelto (`\ud800`), y conserva `\n`, `\t`, las letras acentuadas, `€` y el resto del texto;
   - `normalize_text`, espacios: quita los del final de cada línea; cinco líneas en blanco seguidas, también si llevan espacios, quedan en una; y recorta los extremos;
@@ -30,7 +30,7 @@
   - `detect_type`: `propuesta.PDF` con `%PDF-` al principio, o precedido de hasta 1.019 bytes, es PDF, y con la firma más allá de los primeros 1.024 bytes no lo es; `anexo.DOCX` que empieza por `PK\x03\x04` es Word;
   - `detect_type` no admite: `notas.txt`, `informe.doc`, un nombre sin extensión o vacío, un texto llamado `propuesta.pdf`, un PDF llamado `propuesta.docx`, un ZIP llamado `informe.pdf` ni un `.docx` con la firma OLE2 (`\xd0\xcf\x11\xe0`), que es la de un documento protegido con contraseña;
   - tipos: `ExtractedAttachment` es inmutable y su `repr` no contiene el texto; `TurnRequest` acepta `attachments`, vacío por defecto, y su `repr` no los muestra; el `AttachmentSummary` de un adjunto lleva `filename`, `type`, `pages`, `pages_without_text` y `chars`, sin el texto, con las páginas nulas en un documento Word.
-- [ ] 2.4 Implementar `normalize_text` y `detect_type` en `app/services/attachments.py` (decisiones 6 y 10), y `ExtractedAttachment`, `AttachmentSummary` y `TurnRequest.attachments` en `app/schemas/session.py` (decisión 15). Verificar que pasan los tests de 2.3, que la suite sigue en verde, y `ruff` y `mypy`.
+- [x] 2.4 Implementar `normalize_text` y `detect_type` en `app/services/attachments.py` (decisiones 6 y 10), y `ExtractedAttachment`, `AttachmentSummary` y `TurnRequest.attachments` en `app/schemas/session.py` (decisión 15). Verificar que pasan los tests de 2.3, que la suite sigue en verde, y `ruff` y `mypy`.
 
 ## 3. Extracción de PDF y de Word
 

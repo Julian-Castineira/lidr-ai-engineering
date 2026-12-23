@@ -19,6 +19,7 @@ salida la valida un esquema que cambia con el código, no con la configuración.
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -53,6 +54,14 @@ TRANSCRIPTION_TAG = "transcripcion"
 # Variable con la que las plantillas de estimación reciben la memoria del proyecto. Una
 # versión cuyo system prompt no la usa no sirve para las sesiones.
 PROJECT_METADATA_VARIABLE = "project_metadata"
+
+# Nombre de un adjunto en el prompt y en la respuesta: longitud máxima, nombre que se usa si no
+# queda ninguno y caracteres que nunca conserva (los que abren etiquetas o entidades, las
+# comillas y los separadores de ruta).
+MAX_FILENAME_CHARS = 100
+DEFAULT_ATTACHMENT_NAME = "adjunto"
+_FILENAME_FORBIDDEN = frozenset("<>&\"'`/\\")
+_FILENAME_EXTENSION = re.compile(r"\.[0-9A-Za-z]{1,10}")
 
 # Límites que el prompt de extracción indica al modelo: los mismos que aplica la fusión.
 _MEMORY_LIMITS = {
@@ -179,6 +188,41 @@ def get_prompt_loader() -> PromptLoader:
 def neutralize_closing_tag(text: str) -> str:
     """Evita que la etiqueta de cierre dentro del texto cierre el bloque antes de tiempo."""
     return text.replace(f"</{TRANSCRIPTION_TAG}>", f"</ {TRANSCRIPTION_TAG}>")
+
+
+def escape_attachment_text(text: str) -> str:
+    """Texto de un adjunto tal como entra en el prompt: sin `&`, `<` ni `>` literales.
+
+    Con los tres escritos como entidades, ningún texto de un documento puede cerrar su bloque,
+    abrir otro ni imitar una sección del prompt. El `&` va primero para no escapar dos veces.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def sanitize_filename(name: str) -> str:
+    """Nombre de un adjunto apto para el prompt y para la respuesta. Es idempotente.
+
+    Conserva solo el último componente de la ruta, en una línea, sin los caracteres que abren
+    etiquetas o entidades, sin comillas ni caracteres de control o invisibles, con los espacios
+    repetidos reducidos a uno y con `MAX_FILENAME_CHARS` como máximo, manteniendo la extensión.
+    Si no queda nada antes de la extensión, usa `DEFAULT_ATTACHMENT_NAME`.
+    """
+    last = re.split(r"[/\\]", name)[-1]
+    kept = (
+        " " if char.isspace() else char
+        for char in last
+        if char not in _FILENAME_FORBIDDEN
+        # Los espacios en blanco de control (tabulador, salto de línea) se eliminan con el resto
+        # de la categoría C*; los demás, como el de no separación, pasan a un espacio normal.
+        and not unicodedata.category(char).startswith("C")
+    )
+    cleaned = " ".join("".join(kept).split())
+    stem, dot, suffix = cleaned.rpartition(".")
+    extension = f".{suffix}" if dot and _FILENAME_EXTENSION.fullmatch(f".{suffix}") else ""
+    if not extension:
+        stem = cleaned
+    stem = stem[: MAX_FILENAME_CHARS - len(extension)].strip()
+    return (stem or DEFAULT_ATTACHMENT_NAME) + extension
 
 
 def render_estimation_prompt(

@@ -1,5 +1,5 @@
-"""Contratos de las sesiones de estimación: la memoria del proyecto, sus límites, el turno y
-las respuestas HTTP."""
+"""Contratos de las sesiones de estimación: la memoria del proyecto, sus límites, el turno, sus
+adjuntos y las respuestas HTTP."""
 
 import uuid
 from dataclasses import dataclass, field
@@ -79,6 +79,61 @@ class ProjectMetadata(BaseModel):
         return self == ProjectMetadata()
 
 
+# Formatos de adjunto admitidos: PDF y Word (.docx).
+AttachmentType = Literal["pdf", "docx"]
+
+
+class AttachmentSummary(BaseModel):
+    """Lo que la respuesta de un turno cuenta de cada adjunto usado: nunca su texto."""
+
+    filename: str = Field(description="Nombre del fichero, saneado.")
+    type: AttachmentType = Field(description="Formato detectado: `pdf` o `docx`.")
+    pages: int | None = Field(
+        ge=1, description="Páginas de un PDF. Nulo en un documento Word, que no tiene páginas."
+    )
+    pages_without_text: int | None = Field(
+        ge=0,
+        description=(
+            "Páginas de un PDF de las que no se ha extraído texto (escaneadas o en blanco). "
+            "Nulo en un documento Word."
+        ),
+    )
+    chars: int = Field(
+        ge=1,
+        description=(
+            "Caracteres que el texto del adjunto ocupa en el prompt, ya escapado: los que "
+            "cuentan para el máximo del turno."
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class ExtractedAttachment:
+    """Adjunto de un turno, ya extraído y validado.
+
+    `text` es el texto normalizado, sin escapar: lo escapa quien compone el prompt. `chars` es
+    lo que ocupa ya escapado, que es lo que cuenta para el presupuesto del turno.
+    """
+
+    filename: str
+    type: AttachmentType
+    pages: int | None
+    pages_without_text: int | None
+    # Fuera del repr: el texto de un documento no debe acabar en un registro ni en una traza.
+    text: str = field(repr=False)
+    chars: int
+
+    def summary(self) -> AttachmentSummary:
+        """Resumen para la respuesta del turno, sin el texto."""
+        return AttachmentSummary(
+            filename=self.filename,
+            type=self.type,
+            pages=self.pages,
+            pages_without_text=self.pages_without_text,
+            chars=self.chars,
+        )
+
+
 @dataclass(frozen=True)
 class TurnRequest:
     """Datos de un turno ya validados: el mensaje del usuario y los parámetros de la estimación.
@@ -93,6 +148,8 @@ class TurnRequest:
     project_type: ProjectType
     detail_level: DetailLevel
     output_format: OutputFormat
+    # Adjuntos del turno, en el orden de envío. Fuera del repr por la misma razón.
+    attachments: tuple[ExtractedAttachment, ...] = field(default=(), repr=False)
 
 
 class SessionStateResponse(BaseModel):
