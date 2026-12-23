@@ -1,10 +1,13 @@
 """Aplicación completa: arranque, /health, OpenAPI y configuración del registro."""
 
 import logging
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -15,7 +18,10 @@ from app.main import SDK_LOGGERS, app
 from app.prompts.loader import PromptLoader, get_prompt_loader
 from app.routers.estimations import get_llm_gateway
 from app.schemas.session import ProjectMetadata
+from app.services.attachments import AttachmentExtractor
 from app.services.llm_gateway import LLMGateway
+from app.services.project_memory import MemoryUpdate
+from tests import documents
 from tests.conftest import FAKE_GEMINI_KEY, FAKE_KEY, FakeLiteLLM, make_model_response
 
 ESTIMATION_PARAMS = {
@@ -122,13 +128,21 @@ def test_openapi_documents_the_session_endpoints(
     ]
     assert json_model(read["responses"]["200"]) == "SessionStateResponse"
     assert json_model(read["responses"]["404"]) == "SessionErrorResponse"
-    # Turno: formulario multipart con sus cuatro campos y los valores de cada parámetro.
+    # Turno: formulario multipart con sus cuatro campos obligatorios, los valores de cada
+    # parámetro y los adjuntos, una lista de ficheros que no es obligatoria.
     assert list(turn["requestBody"]["content"]) == ["multipart/form-data"]
     form = referenced(schema, turn["requestBody"]["content"]["multipart/form-data"]["schema"])
     fields = {"transcript", "project_type", "detail_level", "output_format"}
-    assert set(form["properties"]) == set(form["required"]) == fields
+    assert set(form["required"]) == fields
+    assert set(form["properties"]) == fields | {"attachments"}
     assert form["properties"]["transcript"]["type"] == "string"
-    assert all(form["properties"][name]["description"] for name in fields)
+    assert all(form["properties"][name]["description"] for name in form["properties"])
+    attachments = form["properties"]["attachments"]
+    assert attachments["type"] == "array"
+    assert attachments["items"] == {"type": "string", "format": "binary"}
+    assert "anyOf" not in attachments
+    for mentioned in ("PDF", ".docx", "ATTACHMENTS_MAX_FILES"):
+        assert mentioned in attachments["description"]
     allowed = {
         name: referenced(schema, form["properties"][name])["enum"]
         for name in ("project_type", "detail_level", "output_format")
@@ -140,7 +154,8 @@ def test_openapi_documents_the_session_endpoints(
     }
     # La versión del prompt no se elige por petición: el único parámetro es el de la ruta.
     assert [p["name"] for p in turn["parameters"]] == ["session_id"]
-    assert {"200", "400", "404", "409", "422", "502", "503", "504"} <= set(turn["responses"])
+    assert {"200", "400", "404", "409", "413", "422", "502", "503", "504"} <= set(turn["responses"])
+    assert "32 MiB" in turn["responses"]["413"]["description"]
     assert json_model(turn["responses"]["200"]) == "SessionEstimationResponse"
     assert json_model(turn["responses"]["404"]) == "SessionErrorResponse"
     assert json_model(turn["responses"]["409"]) == "SessionErrorResponse"
@@ -153,6 +168,15 @@ def test_openapi_documents_the_session_endpoints(
     turn_response = set(components["SessionEstimationResponse"]["properties"])
     assert set(components["EstimationResponse"]["properties"]) < turn_response
     assert {"session_id", "turn", "project_metadata", "memory_updated"} <= turn_response
+    assert "attachments" in turn_response
+    assert set(components["AttachmentSummary"]["properties"]) == {
+        "filename",
+        "type",
+        "pages",
+        "pages_without_text",
+        "chars",
+    }
+    assert "attachments" not in components["SessionStateResponse"]["properties"]
     assert set(components["SessionStateResponse"]["properties"]) == {
         "session_id",
         "turn_count",
@@ -402,6 +426,95 @@ def test_startup_creates_the_session_store_from_the_configuration(
     assert state.max_turns == 3
     # Con un presupuesto de 40 caracteres, de dos turnos de 30 solo se conserva el último.
     assert (state.turn_count, state.history_turns) == (2, 1)
+
+
+def test_startup_creates_the_attachment_extractor_from_the_configuration(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    use_settings(
+        lambda: make_settings(
+            ANTHROPIC_API_KEY=FAKE_KEY,
+            ATTACHMENTS_MAX_FILES="2",
+            ATTACHMENTS_MAX_FILE_BYTES="1000",
+            ATTACHMENTS_MAX_PAGES="7",
+            ATTACHMENTS_MAX_UNCOMPRESSED_BYTES="2000",
+            ATTACHMENTS_TIMEOUT_S="3",
+            ESTIMATION_MAX_TRANSCRIPTION_CHARS="5000",
+        )
+    )
+
+    with TestClient(app):
+        extractor = app.state.attachment_extractor
+
+    assert isinstance(extractor, AttachmentExtractor)
+    assert (extractor.max_files, extractor.max_file_bytes, extractor.max_pages) == (2, 1000, 7)
+    assert (extractor.max_uncompressed_bytes, extractor.timeout_s) == (2000, 3.0)
+    # El presupuesto de texto es el del mensaje: lo comparten.
+    assert extractor.max_chars == 5000
+
+
+@pytest.mark.anyio
+async def test_health_answers_while_the_extraction_of_a_turn_is_running(
+    use_settings: Callable[[Callable[[], Settings]], None],
+) -> None:
+    settings = make_settings(ANTHROPIC_API_KEY=FAKE_KEY)
+    fake = FakeLiteLLM(
+        {
+            "anthropic/claude-haiku-5-5": [
+                make_model_response("## Estimación: Portal\n\n**Total de horas:** 80"),
+                make_model_response(MemoryUpdate.empty().model_dump_json()),
+            ]
+        }
+    )
+    use_settings(lambda: settings)
+    use_fake_gateway(settings, fake)
+    entered, release = threading.Event(), threading.Event()
+
+    def held_clock() -> float:
+        # Lo lee el extractor dentro de su hilo: ahí se queda hasta que el test lo suelta.
+        entered.set()
+        assert release.wait(timeout=10), "el test no soltó la extracción"
+        return 0.0
+
+    turns: list[httpx.Response] = []
+    # La aplicación real con su arranque: el extractor es el que crea el `lifespan`, con otro
+    # reloj.
+    async with app.router.lifespan_context(app):
+        created = app.state.attachment_extractor
+        app.state.attachment_extractor = AttachmentExtractor.from_settings(
+            settings, clock=held_clock
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            session_id = (await client.post("/api/v1/sessions")).json()["session_id"]
+
+            async def turn() -> None:
+                form = {"transcript": "Estima este proyecto", **ESTIMATION_PARAMS}
+                turns.append(
+                    await client.post(
+                        f"/api/v1/sessions/{session_id}/estimate",
+                        files=[
+                            *((name, (None, value)) for name, value in form.items()),
+                            ("attachments", ("propuesta.pdf", documents.text_pdf("Portal web"))),
+                        ],
+                    )
+                )
+
+            with anyio.fail_after(20):
+                async with anyio.create_task_group() as tasks:
+                    tasks.start_soon(turn)
+                    while not entered.is_set():
+                        await anyio.sleep(0.005)
+                    health = await client.get("/health")
+                    still_extracting = turns == []
+                    release.set()
+
+    assert isinstance(created, AttachmentExtractor)
+    assert (health.status_code, health.json()["status"]) == (200, "healthy")
+    assert still_extracting
+    (answer,) = turns
+    assert answer.status_code == 200
+    assert answer.json()["attachments"][0]["filename"] == "propuesta.pdf"
 
 
 def test_each_startup_begins_without_sessions(

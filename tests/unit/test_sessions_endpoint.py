@@ -1,195 +1,48 @@
 """Endpoints de las sesiones con el LLM simulado: creación, estado, turnos, errores y concurrencia.
 
-El cliente es `httpx.AsyncClient` sobre `ASGITransport`: la aplicación se ejecuta en el bucle de
-eventos del test, sin red, y eso permite tener dos peticiones en curso a la vez.
+El cliente de pruebas está en `tests/session_api.py`.
 """
 
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import AsyncExitStack
 from typing import Any
 
 import anyio
 import httpx
 import pytest
 import structlog
-from fastapi import FastAPI
 from structlog.testing import capture_logs
 
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.prompts.loader import render_session_prompt
-from app.routers.estimations import get_llm_gateway
-from app.routers.sessions import get_session_store
-from app.routers.sessions import router as sessions_router
 from app.schemas.estimation import DetailLevel, OutputFormat, ProjectType
 from app.schemas.session import ProjectMetadata, TurnRequest
-from app.services.llm_gateway import LLMGateway
-from app.services.project_memory import MemoryUpdate
-from app.services.sessions import InMemorySessionStore, build_session_store
+from tests import documents
 from tests.conftest import (
-    FakeLiteLLM,
     HeldCall,
-    LiteScript,
     make_litellm_error,
     make_model_response,
 )
+from tests.session_api import (
+    ATLAS_FACTS,
+    ATLAS_MEMORY,
+    EMPTY_MEMORY,
+    ESTIMATION,
+    ONE_MEBIBYTE,
+    OTHER_TRANSCRIPT,
+    PARAMS,
+    PRIMARY,
+    SECOND_ESTIMATION,
+    TRANSCRIPT,
+    UNKNOWN_SESSION,
+    FakeClock,
+    Serve,
+    estimation,
+    extraction,
+    named,
+    store_with,
+)
 
 pytestmark = pytest.mark.anyio
-
-PRIMARY = "anthropic/claude-haiku-5-5"
-BACKUP = "gemini/gemini-3.5-flash-lite"
-TRANSCRIPT = (
-    "Reunión con Ana Pérez, del club: quieren una plataforma web para reservar pistas de "
-    "pádel, con pago online y un panel de ocupación para el club."
-)
-OTHER_TRANSCRIPT = (
-    "Reunión con Luis Gómez, de la academia: necesitan un portal de matrículas con pasarela "
-    "de pago y un panel para el profesorado."
-)
-ESTIMATION = (
-    "## Estimación: Plataforma de reservas\n\n"
-    "| Tarea | Rol | Horas | Coste (EUR) |\n|---|---|---|---|\n"
-    "| Reservas y pagos | desarrollo | 80 | 5.000,00 |\n\n"
-    "**Total de horas:** 80\n**Coste total:** 5.000,00 EUR\n"
-    "**Equipo recomendado:** 4 personas (2 desarrolladores, 1 diseñador y 1 QA)\n"
-    "**Duración:** 4 semanas"
-)
-SECOND_ESTIMATION = ESTIMATION + "\n\n**Cambios:** el equipo pasa a ser de tres personas."
-PARAMS = {"project_type": "web_saas", "detail_level": "medium", "output_format": "line_items"}
-EMPTY_MEMORY: dict[str, Any] = {
-    "project_name": None,
-    "assumed_team_size": None,
-    "mentioned_technologies": [],
-    "agreed_scope": None,
-    "explicit_constraints": [],
-    "rejected_options": [],
-}
-ATLAS_FACTS: dict[str, Any] = {"project_name": "Atlas", "technologies_added": ["React", "Django"]}
-ATLAS_MEMORY: dict[str, Any] = {
-    **EMPTY_MEMORY,
-    "project_name": "Atlas",
-    "mentioned_technologies": ["React", "Django"],
-}
-UNKNOWN_SESSION = "3f2a9c1e-5b7d-4e8a-9c1f-2d3e4f5a6b7c"
-ONE_MEBIBYTE = 1024 * 1024
-
-
-def estimation(text: str | None = ESTIMATION, **kwargs: Any) -> Any:
-    return make_model_response(text, input_tokens=4_000, output_tokens=1_000, **kwargs)
-
-
-def extraction(**facts: Any) -> Any:
-    update = MemoryUpdate.empty().model_copy(update=facts)
-    return make_model_response(update.model_dump_json(), input_tokens=1_500, output_tokens=120)
-
-
-def named(events: list[Any], name: str) -> list[Any]:
-    return [event for event in events if event["event"] == name]
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1_000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
-
-
-def store_with(settings: Settings, clock: FakeClock) -> InMemorySessionStore:
-    return InMemorySessionStore(
-        max_sessions=settings.session_max_sessions,
-        ttl_s=settings.session_ttl_s,
-        max_turns=settings.session_max_turns,
-        max_history_chars=settings.session_max_history_chars,
-        clock=clock,
-    )
-
-
-class Api:
-    """La aplicación con el router de sesiones, un LLM simulado y un cliente HTTP en memoria."""
-
-    def __init__(
-        self, settings: Settings, fake: FakeLiteLLM, store: InMemorySessionStore | None
-    ) -> None:
-        self.fake = fake
-        self.store = store or build_session_store(settings)
-        gateway = LLMGateway.from_settings(
-            settings,
-            completion=fake.completion,
-            acompletion=fake.acompletion,
-            sleep=fake.sleep,
-            asleep=fake.asleep,
-        )
-        app = FastAPI()
-        app.include_router(sessions_router, prefix="/api/v1")
-        app.dependency_overrides[get_llm_gateway] = lambda: gateway
-        app.dependency_overrides[get_settings] = lambda: settings
-        app.dependency_overrides[get_session_store] = lambda: self.store
-        self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        )
-
-    async def create(self) -> str:
-        response = await self.client.post("/api/v1/sessions")
-        assert response.status_code == 201
-        return str(response.json()["session_id"])
-
-    async def turn(
-        self,
-        session_id: str,
-        transcript: str = TRANSCRIPT,
-        *,
-        omit: str | None = None,
-        query: dict[str, str] | None = None,
-        **fields: str,
-    ) -> httpx.Response:
-        form = {"transcript": transcript, **PARAMS, **fields}
-        if omit is not None:
-            del form[omit]
-        return await self.client.post(
-            f"/api/v1/sessions/{session_id}/estimate",
-            # Con el nombre de fichero nulo, httpx envía cada valor como un campo de texto de
-            # un formulario multipart/form-data.
-            files={name: (None, value) for name, value in form.items()},
-            params=query,
-        )
-
-    async def state(self, session_id: str) -> httpx.Response:
-        return await self.client.get(f"/api/v1/sessions/{session_id}")
-
-    def sent(self, call: int) -> list[dict[str, str]]:
-        messages: list[dict[str, str]] = self.fake.calls[call]["messages"]
-        return messages
-
-    def estimation_queries(self) -> list[list[dict[str, str]]]:
-        """Mensajes de las consultas de estimación (las de extracción llevan un esquema)."""
-        return [call["messages"] for call in self.fake.calls if "response_format" not in call]
-
-
-Serve = Callable[..., Api]
-
-
-@pytest.fixture
-async def serve(settings: Settings, anyio_backend: str) -> AsyncIterator[Serve]:
-    """Fábrica de `Api` con la cola de respuestas del LLM; cierra los clientes al terminar."""
-    async with AsyncExitStack() as stack:
-
-        def build(
-            *responses: LiteScript,
-            backup: Sequence[LiteScript] = (),
-            config: Settings | None = None,
-            store: InMemorySessionStore | None = None,
-        ) -> Api:
-            fake = FakeLiteLLM({PRIMARY: list(responses), BACKUP: list(backup)})
-            api = Api(config or settings, fake, store)
-            stack.push_async_callback(api.client.aclose)
-            return api
-
-        yield build
-
 
 # --- Los dos tests del enunciado ---------------------------------------------------------------
 
@@ -222,6 +75,33 @@ async def test_continuity_second_turn_carries_the_project_memory(serve: Serve) -
     assert "- Tecnologías: React, Django" in second_system["content"]
     state = (await api.state(session_id)).json()
     assert state["project_metadata"] == {**ATLAS_MEMORY, "assumed_team_size": 3}
+
+
+async def test_attachment_text_reaches_the_user_message_inside_its_block(serve: Serve) -> None:
+    """Test del adjunto: el texto de un PDF generado aquí llega al mensaje enviado al LLM."""
+    api = serve(estimation(), extraction(), estimation(SECOND_ESTIMATION), extraction())
+    with_pdf, without_pdf = await api.create(), await api.create()
+    pdf = documents.text_pdf("Integración con el ERP Hermes")
+
+    first = await api.turn(with_pdf, attachments=[("propuesta.pdf", pdf)])
+    second = await api.turn(without_pdf)
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    with_attachment, without_attachment = (query[-1] for query in api.estimation_queries())
+    # El texto del documento va en el mensaje de usuario, dentro del bloque de adjuntos y antes
+    # de la transcripción.
+    assert with_attachment["role"] == "user"
+    message = with_attachment["content"]
+    block = message[message.index("<adjuntos>") : message.index("</adjuntos>")]
+    assert "Integración con el ERP Hermes" in block
+    assert "<fuente>propuesta.pdf (PDF, 1 página)</fuente>" in block
+    assert message.index("</adjuntos>") < message.index("<transcripcion>")
+    assert TRANSCRIPT in message[message.index("<transcripcion>") :]
+    # Y no en el system prompt.
+    assert "Hermes" not in api.estimation_queries()[0][0]["content"]
+    # El mismo turno sin el adjunto no lo contiene.
+    assert "Hermes" not in without_attachment["content"]
+    assert "<adjuntos>" not in without_attachment["content"]
 
 
 def numbered_message(number: int) -> str:
@@ -449,7 +329,9 @@ async def test_turn_response_contract(serve: Serve) -> None:
         "turn",
         "project_metadata",
         "memory_updated",
+        "attachments",
     }
+    assert body["attachments"] == []
     assert (body["session_id"], body["turn"]) == (session_id, 1)
     assert body["estimation"] == ESTIMATION
     assert (body["model"], body["provider"]) == ("claude-haiku-5-5", "anthropic")

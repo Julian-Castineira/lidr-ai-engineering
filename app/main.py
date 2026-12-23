@@ -25,6 +25,7 @@ from app.prompts.loader import (
     get_prompt_loader,
 )
 from app.routers import estimations, sessions
+from app.services.attachments import AttachmentExtractor
 from app.services.llm_gateway import LLMGateway
 from app.services.sessions import build_session_store
 
@@ -107,6 +108,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Las sesiones viven en la memoria de este proceso: cada arranque empieza sin ninguna, y
     # el servicio debe ejecutarse con un solo worker (ver app/services/sessions.py).
     app.state.session_store = build_session_store(settings)
+    # Extrae el texto de los adjuntos de los turnos, con los límites de la configuración y dos
+    # extracciones a la vez como mucho (ver app/services/attachments.py).
+    app.state.attachment_extractor = AttachmentExtractor.from_settings(settings)
     yield
 
 

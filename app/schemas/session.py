@@ -180,6 +180,12 @@ class SessionEstimationResponse(EstimationResponse):
     turn: int = Field(ge=1, description="Número del turno dentro de la sesión, desde 1.")
     project_metadata: ProjectMetadata = Field(description="Memoria del proyecto tras el turno.")
     memory_updated: bool = Field(description="Verdadero si la memoria ha cambiado en este turno.")
+    attachments: list[AttachmentSummary] = Field(
+        description=(
+            "Adjuntos usados en este turno, en el orden de envío y sin su texto. Vacía si el "
+            "turno no llevaba ninguno."
+        )
+    )
 
 
 # Errores propios de las sesiones. No son errores del LLM, así que no amplían `ErrorType` (el

@@ -1,25 +1,49 @@
 """Endpoints de las sesiones de estimación. El prefijo /api/v1 se fija al incluir el router en
 main.py.
 
-Orden de los errores de un turno:
+Un turno devuelve el primer error de esta lista:
 
-1. 400: el cuerpo no es un formulario, no se puede leer o lleva un campo de más de 1 MiB. Los dos
-   últimos los lanza el framework al leer el cuerpo, antes de resolver ninguna dependencia; el
-   primero, `require_form`, que es la primera dependencia de la ruta.
-2. 404: la sesión no existe o ha caducado. La resuelve una dependencia, así que se adelanta a la
-   validación de los campos.
-3. 422: falta un campo, un parámetro no está en su lista o el mensaje está fuera de límites.
-4. 409: la sesión ya tiene un turno en curso.
+1. 413: el cuerpo declara más de 32 MiB, o el formulario los supera al leerlo. Lo lanza el
+   framework (`max_body_size` de la ruta) antes de resolver ninguna dependencia.
+2. 400: el cuerpo no es un formulario, no se puede leer o lleva un campo de texto de más de
+   1 MiB. Los dos últimos los lanza el framework al leer el cuerpo; el primero, `require_form`,
+   que es la primera dependencia de la ruta.
+3. 404: la sesión no existe o ha caducado. La resuelve una dependencia, así que se adelanta a la
+   validación de los campos y de los adjuntos.
+4. 422 `attachment_misplaced`: hay un fichero en un campo que no es `attachments`
+   (`files_in_their_field`, que depende de la sesión y de la que depende `validated_turn`).
+5. 422: falta un campo o un parámetro no está en su lista (FastAPI).
+6. 422: el mensaje está vacío, por debajo del mínimo o por encima del máximo.
+7. 422 `attachment_not_a_file`: hay texto en `attachments`.
+8. 422: el número de adjuntos y, por cada uno en orden, vacío, tamaño y extensión (el extractor,
+   sin leer ningún fichero ni esperar turno).
+9. 422: la firma de todos los ficheros y, después, su extracción en orden.
+10. 409: la sesión ya tiene un turno en curso. Va al final, en el endpoint, para que la
+    validación no reserve el turno.
+
+Los rechazos de adjuntos tienen el formato de la validación de FastAPI, con un único error y sin
+el campo `input`: ni el nombre ni el contenido de un fichero vuelven en la respuesta.
 """
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, Form, HTTPException, Path, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Path,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from app.config import Settings, get_settings
+from app.config import MAX_TURN_BODY_BYTES, Settings, get_settings
 from app.logging_config import bind_session
 from app.prompts.loader import PromptLoader, get_prompt_loader
 from app.routers.estimations import ERROR_RESPONSES, get_llm_gateway, http_error, to_response
@@ -31,12 +55,19 @@ from app.schemas.estimation import (
     ProjectType,
 )
 from app.schemas.session import (
+    AttachmentSummary,
     SessionErrorDetail,
     SessionErrorResponse,
     SessionErrorType,
     SessionEstimationResponse,
     SessionStateResponse,
     TurnRequest,
+)
+from app.services.attachments import (
+    AttachmentError,
+    AttachmentExtractor,
+    AttachmentFile,
+    RejectionReason,
 )
 from app.services.llm_gateway import LLMGateway
 from app.services.schemas import QueryError
@@ -47,8 +78,11 @@ logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["sesiones"])
 
-# El turno es un formulario multipart porque el mismo endpoint recibirá ficheros adjuntos.
+# El turno es un formulario multipart porque el mismo endpoint recibe ficheros adjuntos.
 FORM_MEDIA_TYPE = "multipart/form-data"
+# Campos de texto del turno y campo de sus ficheros.
+TURN_FIELDS = frozenset({"transcript", "project_type", "detail_level", "output_format"})
+ATTACHMENTS_FIELD = "attachments"
 # Cuerpos que el framework lee como formulario. El contrato documentado es multipart; un
 # formulario urlencoded lleva los mismos campos de texto y también se puede leer.
 _READABLE_FORM_MEDIA_TYPES = frozenset({FORM_MEDIA_TYPE, "application/x-www-form-urlencoded"})
@@ -78,7 +112,26 @@ TURN_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     **NOT_FOUND_RESPONSE,
     409: {"model": SessionErrorResponse, "description": "La sesión ya tiene un turno en curso."},
+    413: {
+        "description": (
+            "El cuerpo del turno supera los 32 MiB. Se comprueba antes que cualquier otra cosa, "
+            "y el formato del cuerpo de esta respuesta no forma parte del contrato."
+        )
+    },
 }
+
+# Rechazos de adjuntos que no vienen del extractor: los detecta el propio router.
+_FieldRejection = Literal["attachment_misplaced", "attachment_not_a_file"]
+# Nombre, en `ctx`, del límite que acompaña a cada rechazo que supera uno.
+_LIMIT_NAMES: dict[str, str] = {
+    "too_many_attachments": "max_files",
+    "attachment_too_large": "max_bytes",
+    "attachment_package_too_large": "max_bytes",
+    "attachment_too_many_pages": "max_pages",
+    "attachments_too_long": "max_length",
+    "attachment_timeout": "timeout_s",
+}
+_MIB = 1024 * 1024
 
 
 def session_error(error_type: SessionErrorType) -> HTTPException:
@@ -126,6 +179,126 @@ async def require_form(request: Request) -> None:
         )
 
 
+def get_attachment_extractor(request: Request) -> AttachmentExtractor:
+    """Extractor de adjuntos compartido, creado en el lifespan de la aplicación."""
+    extractor: AttachmentExtractor = request.app.state.attachment_extractor
+    return extractor
+
+
+def _size(max_bytes: int) -> str:
+    """Tamaño para un mensaje: en MiB si es un número entero de ellos, y si no en bytes."""
+    return f"{max_bytes // _MIB} MiB" if max_bytes % _MIB == 0 else f"{max_bytes} bytes"
+
+
+def _rejection_message(reason: str, limit: float | None) -> str:
+    """Mensaje de un rechazo: qué ha pasado y qué hacer. Nunca cita el fichero ni su nombre."""
+    if reason == "too_many_attachments":
+        if not limit:
+            return "Este servicio no admite adjuntos: envía el turno sin ficheros."
+        return f"Un turno admite como máximo {limit:g} adjuntos."
+    if reason == "attachment_too_large":
+        return f"El adjunto supera el máximo de {_size(int(limit or 0))} por fichero."
+    if reason == "attachment_package_too_large":
+        return (
+            f"El documento Word ocupa, descomprimido, más del máximo de {_size(int(limit or 0))}."
+        )
+    if reason == "attachment_too_many_pages":
+        return (
+            f"El PDF tiene más páginas que el máximo de {limit:g}. Envía solo las que "
+            "describen el proyecto."
+        )
+    if reason == "attachments_too_long":
+        return (
+            f"El mensaje y el texto de sus adjuntos superan el máximo de {limit:g} caracteres "
+            "por turno. Envía solo las partes del documento que describen el proyecto."
+        )
+    if reason == "attachment_timeout":
+        return (
+            f"La extracción del texto de los adjuntos ha superado el plazo de {limit:g} "
+            "segundos. Envía un documento más corto o más sencillo."
+        )
+    return _PLAIN_MESSAGES[reason]
+
+
+_PLAIN_MESSAGES: dict[str, str] = {
+    "attachment_misplaced": (
+        "Los ficheros solo se admiten en el campo attachments: se ha recibido uno en otro campo."
+    ),
+    "attachment_not_a_file": (
+        "El campo attachments solo admite ficheros PDF o Word (.docx), no texto."
+    ),
+    "attachment_empty": "El adjunto está vacío. Comprueba el fichero y vuelve a enviarlo.",
+    "attachment_unsupported_type": (
+        "Solo se admiten documentos PDF (.pdf) y Word (.docx), y el contenido del fichero "
+        "debe corresponder a su extensión."
+    ),
+    "attachment_encrypted": ("El PDF está cifrado o protegido. Envía una copia sin protección."),
+    "attachment_unreadable": (
+        "No se ha podido leer el adjunto: puede estar dañado o superar los límites de análisis "
+        "del servicio. Guárdalo de nuevo como PDF o como documento Word y vuelve a enviarlo."
+    ),
+    "attachment_no_text": (
+        "No se ha encontrado texto en el adjunto: puede ser un documento escaneado. Envía una "
+        "versión con texto seleccionable o pega su contenido en el mensaje."
+    ),
+}
+
+
+def _attachment_rejection(
+    reason: RejectionReason | _FieldRejection,
+    *,
+    field: str = ATTACHMENTS_FIELD,
+    index: int | None = None,
+    limit: float | None = None,
+    cause: str | None = None,
+) -> RequestValidationError:
+    """422 de un adjunto, con el formato de la validación de FastAPI, y su registro.
+
+    Es el único punto que construye estos errores: un error por respuesta, sin el campo `input`
+    y con la posición del adjunto en lugar de su nombre, que puede ser un dato personal. El
+    registro lleva el motivo, la posición y, si el fichero no se pudo leer, la clase del error
+    de la biblioteca; nunca su mensaje, que cita valores del documento.
+    """
+    logged: dict[str, object] = {"reason": reason, "index": index}
+    if reason == "attachment_unreadable" and cause is not None:
+        logged["error"] = cause
+    logger.warning("session_attachments_rejected", **logged)
+    error: dict[str, object] = {
+        "type": reason,
+        "loc": ("body", field) if index is None else ("body", field, index),
+        "msg": _rejection_message(reason, limit),
+    }
+    if reason in _LIMIT_NAMES and limit is not None:
+        # El plazo es el único límite que no es un número entero.
+        value = limit if reason == "attachment_timeout" else int(limit)
+        error["ctx"] = {_LIMIT_NAMES[reason]: value}
+    return RequestValidationError([error])
+
+
+async def files_in_their_field(
+    request: Request, session: Annotated[Session, Depends(current_session)]
+) -> None:
+    """Rechaza un fichero enviado en un campo que no es `attachments`.
+
+    En `transcript`, el framework respondería con el nombre y el tamaño de la subida; en un
+    campo desconocido lo ignoraría, y el usuario creería que el modelo ha leído su documento.
+    Depende de la sesión, para que el 404 se adelante, y `validated_turn` depende de ella, para
+    que se ejecute antes de la validación de los campos. El formulario ya lo ha leído el
+    framework: aquí solo se recorre.
+    """
+    form = await request.form()
+    for name, value in form.multi_items():
+        if name != ATTACHMENTS_FIELD and isinstance(value, StarletteUploadFile):
+            # El nombre de un campo desconocido lo elige quien envía: no se devuelve.
+            field = name if name in TURN_FIELDS else ATTACHMENTS_FIELD
+            raise _attachment_rejection("attachment_misplaced", field=field)
+
+
+def _is_unselected(upload: StarletteUploadFile) -> bool:
+    """Parte de fichero sin nombre y sin contenido: un campo de fichero sin seleccionar."""
+    return not upload.filename and not upload.size
+
+
 def _parameter_description(name: str) -> str | None:
     """La descripción de `POST /api/v1/estimate`: un solo texto para los dos contratos."""
     return EstimationRequest.model_fields[name].description
@@ -142,15 +315,18 @@ def _transcript_error(error_type: str, message: str, ctx: dict[str, int]) -> Req
 async def validated_turn(
     session: Annotated[Session, Depends(current_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    extractor: Annotated[AttachmentExtractor, Depends(get_attachment_extractor)],
+    _files_in_their_field: Annotated[None, Depends(files_in_their_field)],
     transcript: Annotated[
         str,
         Form(
             media_type=FORM_MEDIA_TYPE,
             description=(
                 "Mensaje del usuario. En el primer turno es la transcripción de la reunión "
-                "(50 caracteres como mínimo); en los siguientes, cualquier mensaje sobre el "
-                "mismo proyecto. Máximo configurable con ESTIMATION_MAX_TRANSCRIPTION_CHARS "
-                "(60.000 caracteres por defecto)."
+                "(50 caracteres como mínimo, salvo que el turno lleve adjuntos); en los "
+                "siguientes, cualquier mensaje sobre el mismo proyecto. Máximo configurable con "
+                "ESTIMATION_MAX_TRANSCRIPTION_CHARS (60.000 caracteres por defecto), que "
+                "comparte con el texto de los adjuntos."
             ),
         ),
     ],
@@ -166,17 +342,43 @@ async def validated_turn(
         OutputFormat,
         Form(media_type=FORM_MEDIA_TYPE, description=_parameter_description("output_format")),
     ],
+    attachments: Annotated[
+        # Swagger UI y algunos clientes envían el campo vacío como un valor de texto: con una
+        # lista de ficheros a secas sería un 422 incomprensible.
+        list[UploadFile | str],
+        File(
+            default_factory=list,
+            media_type=FORM_MEDIA_TYPE,
+            description=(
+                "Documentos PDF o Word (.docx) con información del proyecto. Opcional. El "
+                "servicio extrae su texto, sin reconocimiento óptico, y lo entrega al modelo "
+                "junto al mensaje; no conserva los ficheros. Límites configurables: "
+                "ATTACHMENTS_MAX_FILES ficheros por turno (3 por defecto), "
+                "ATTACHMENTS_MAX_FILE_BYTES por fichero (5 MiB) y ATTACHMENTS_MAX_PAGES "
+                "páginas por PDF (100). El texto de todos, más el mensaje, no puede superar "
+                "ESTIMATION_MAX_TRANSCRIPTION_CHARS."
+            ),
+            # El contrato es una lista de ficheros: el texto solo se tolera si está vacío.
+            json_schema_extra={"items": {"type": "string", "format": "binary"}},
+        ),
+    ],
 ) -> TurnRequest:
-    """Formulario del turno ya validado, con el mensaje sin los espacios de los extremos.
+    """Formulario del turno ya validado: el mensaje, sin los espacios de los extremos, y el
+    texto extraído de sus adjuntos.
 
     FastAPI comprueba que los cuatro campos están y que los parámetros tienen un valor de su
     lista. Aquí se comprueba la longitud del mensaje, que depende del turno: el primero es la
-    transcripción y necesita el mínimo de `POST /api/v1/estimate`; los siguientes pueden ser una
-    rectificación corta. Depende de la sesión para que el 404 se adelante a estos 422.
+    transcripción y necesita el mínimo de `POST /api/v1/estimate`, salvo que lleve adjuntos, que
+    son entonces la descripción del proyecto; los siguientes pueden ser una rectificación
+    corta. Después se extraen los adjuntos, de modo que su 422 sale antes de reservar el turno.
+    Depende de la sesión para que el 404 se adelante a estos 422.
     """
     text = transcript.strip()
+    uploads = [
+        item for item in attachments if not isinstance(item, str) and not _is_unselected(item)
+    ]
     first_turn = session.state().turn_count == 0
-    minimum = MIN_TRANSCRIPTION_CHARS if first_turn else 1
+    minimum = MIN_TRANSCRIPTION_CHARS if first_turn and not uploads else 1
     maximum = settings.estimation_max_transcription_chars
     if len(text) < minimum:
         message = (
@@ -191,11 +393,25 @@ async def validated_turn(
             f"El mensaje supera el máximo de {maximum} caracteres.",
             {"max_length": maximum},
         )
+    if any(isinstance(item, str) and item.strip() for item in attachments):
+        raise _attachment_rejection("attachment_not_a_file")
+    files = [
+        AttachmentFile(filename=upload.filename or "", size=upload.size or 0, stream=upload.file)
+        for upload in uploads
+    ]
+    try:
+        extracted = await extractor.extract(files, transcript_chars=len(text))
+    except AttachmentError as exc:
+        # `from None`: la causa puede citar valores del documento.
+        raise _attachment_rejection(
+            exc.reason, index=exc.index, limit=exc.limit, cause=exc.cause
+        ) from None
     return TurnRequest(
         transcript=text,
         project_type=project_type,
         detail_level=detail_level,
         output_format=output_format,
+        attachments=extracted,
     )
 
 
@@ -210,14 +426,27 @@ def _state_response(session: Session) -> SessionStateResponse:
     )
 
 
-def _turn_response(session: Session, outcome: TurnOutcome) -> SessionEstimationResponse:
-    """Respuesta de un turno: la de una estimación, con sus métricas, más cómo queda la sesión."""
+def _turn_response(
+    session: Session, turn: TurnRequest, outcome: TurnOutcome
+) -> SessionEstimationResponse:
+    """Respuesta de un turno: la de una estimación, con sus métricas, más cómo queda la sesión
+    y qué adjuntos se han usado, sin su texto."""
     return SessionEstimationResponse(
         **dict(to_response(outcome.estimation)),
         session_id=uuid.UUID(session.session_id),
         turn=outcome.turn,
         project_metadata=outcome.project_metadata,
         memory_updated=outcome.memory_updated,
+        attachments=[
+            AttachmentSummary(
+                filename=attachment.filename,
+                type=attachment.type,
+                pages=attachment.pages,
+                pages_without_text=attachment.pages_without_text,
+                chars=attachment.chars,
+            )
+            for attachment in turn.attachments
+        ],
     )
 
 
@@ -258,10 +487,17 @@ async def read_session(
     response_model=SessionEstimationResponse,
     responses=TURN_RESPONSES,
     dependencies=[Depends(require_form)],
+    # Techo del cuerpo entero, ficheros incluidos: la configuración garantiza que los adjuntos
+    # de un turno válido caben (ver `MAX_TURN_BODY_BYTES` en app/config.py).
+    max_body_size=MAX_TURN_BODY_BYTES,
     summary="Envía un mensaje a la sesión y devuelve la estimación actualizada",
     description=(
         "Compone el prompt con la memoria vigente del proyecto y consulta al LLM con los turnos "
-        "anteriores que conserva la sesión, seguidos del mensaje nuevo. El turno solo se guarda "
+        "anteriores que conserva la sesión, seguidos del mensaje nuevo. El mensaje puede llevar "
+        "documentos PDF o Word en `attachments`: su texto se extrae en el servicio y viaja "
+        "con el mensaje, también en los turnos siguientes mientras el historial lo conserve. "
+        "Un adjunto no válido se rechaza con 422 y un único error, que señala el fichero por su "
+        "posición. El turno solo se guarda "
         "si se obtiene la estimación; después se actualiza la memoria con los hechos del "
         "mensaje. Las métricas (`usage`, `latency_ms`, `cost_usd` y `cache_hit`) son las de la "
         "consulta de estimación. La versión del prompt es la de las sesiones "
@@ -288,4 +524,4 @@ async def create_session_estimation(
         session.end_turn()
     if isinstance(outcome, QueryError):
         raise http_error(outcome)
-    return _turn_response(session, outcome)
+    return _turn_response(session, turn, outcome)

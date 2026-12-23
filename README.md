@@ -31,11 +31,13 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── schemas/           # Contratos HTTP (petición y respuesta)
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Plantillas Jinja2 versionadas (<caso>/vN/*.j2) y su loader
-│   ├── services/          # Lógica: pasarela LiteLLM con fallback, caché, sesiones, memoria del proyecto y cliente del SDK
+│   ├── services/          # Lógica: pasarela LiteLLM con fallback, caché, sesiones, memoria del proyecto, adjuntos (attachments.py) y cliente del SDK
 │   └── ui/                # Cliente HTTP (httpx, SSE) de la interfaz contra el servicio
 ├── streamlit_app.py       # Interfaz del estimador (Streamlit): formulario sobre la API
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
+│   ├── documents.py       # PDF y Word de prueba, generados en memoria en cada test
+│   ├── session_api.py     # Cliente de pruebas de los endpoints de sesión
 │   ├── unit/              # Tests sin red ni API key (LLM simulado)
 │   └── live/              # Pruebas contra la API real (opt-in, con coste)
 ├── docs/
@@ -47,7 +49,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 └── .env.example           # Variables de entorno documentadas, sin valores reales
 ```
 
-Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn (con Server-Sent Events y formularios multipart con python-multipart), Streamlit, httpx (cliente de la interfaz), LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Jinja2 3.1 (plantillas de prompts), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
+Stack: Python 3.11+ con [uv](https://docs.astral.sh/uv/), FastAPI + uvicorn (con Server-Sent Events y formularios multipart con python-multipart), Streamlit, httpx (cliente de la interfaz), LiteLLM 1.111 (pasarela multiproveedor), redis-py 8 (caché opcional en Redis), structlog 26 (registro estructurado), SDK oficial `anthropic` 2.x (API `2026-10-21`, experimentos), Jinja2 3.1 (plantillas de prompts), pypdf 7 y python-docx 1.2 (texto de los adjuntos), Pydantic Settings, pytest, ruff y mypy. Modelo principal: `claude-haiku-5-5`; respaldo: `gemini-3.5-flash-lite`.
 
 ## Índice de entregas
 
@@ -133,9 +135,9 @@ Una sesión es una conversación sobre un mismo proyecto. El primer mensaje es l
 |---|---|
 | `POST /api/v1/sessions` | 201 `{session_id, turn_count, history_turns, max_turns, project_metadata}`; no lleva cuerpo ni llama al modelo |
 | `GET /api/v1/sessions/{session_id}` | El mismo estado: contadores y memoria del proyecto, nunca el texto de la conversación |
-| `POST /api/v1/sessions/{session_id}/estimate` | La respuesta de `POST /api/v1/estimate` más `{session_id, turn, project_metadata, memory_updated}` |
+| `POST /api/v1/sessions/{session_id}/estimate` | La respuesta de `POST /api/v1/estimate` más `{session_id, turn, project_metadata, memory_updated, attachments}` |
 
-El turno es un formulario `multipart/form-data` (y no JSON, para poder admitir ficheros adjuntos) con cuatro campos obligatorios: `transcript`, que es el mensaje, y los tres parámetros de `POST /api/v1/estimate`, que viajan en cada turno y pueden cambiar de uno a otro.
+El turno es un formulario `multipart/form-data` (y no JSON, para poder admitir ficheros adjuntos) con cuatro campos obligatorios: `transcript`, que es el mensaje, y los tres parámetros de `POST /api/v1/estimate`, que viajan en cada turno y pueden cambiar de uno a otro. Admite además un campo opcional, `attachments`, con los documentos PDF o Word del turno (apartado «Adjuntos»).
 
 ```bash
 # 1. Crea la sesión y guarda su identificador (no llama al modelo)
@@ -185,7 +187,7 @@ Tras esos dos turnos, el estado es este (salida real; los textos los redacta el 
 - `SESSION_MAX_TURNS` (6): al guardar el séptimo turno se descarta el primero. Una consulta lleva como máximo 13 mensajes: 6 pares y el mensaje nuevo.
 - `SESSION_MAX_HISTORY_CHARS` (100.000 caracteres, unos 46.000 tokens): si los turnos conservados lo superan, se descartan los más antiguos aunque no se haya llegado al máximo de turnos. El más reciente se conserva siempre.
 
-El system prompt no forma parte del historial: se genera en cada turno con la memoria vigente, así que la ventana no puede descartarlo. El presupuesto de caracteres lo fija el precio, no la ventana de contexto: `claude-haiku-5-5` cobra 5 veces más toda la petición cuando el prompt supera los 100.000 tokens. Con los valores por defecto, el peor caso (historial lleno, mensaje de 60.000 caracteres y memoria llena) ronda los 81.000 tokens; quien suba `SESSION_MAX_HISTORY_CHARS` o `ESTIMATION_MAX_TRANSCRIPTION_CHARS` debe rehacer esa cuenta.
+El system prompt no forma parte del historial: se genera en cada turno con la memoria vigente, así que la ventana no puede descartarlo. El presupuesto de caracteres lo fija el precio, no la ventana de contexto: `claude-haiku-5-5` cobra 5 veces más toda la petición cuando el prompt supera los 100.000 tokens. Con los valores por defecto, el peor caso (historial lleno, 60.000 caracteres entre el mensaje y sus adjuntos, y memoria llena) ronda los 81.000 tokens; quien suba `SESSION_MAX_HISTORY_CHARS` o `ESTIMATION_MAX_TRANSCRIPTION_CHARS` debe rehacer esa cuenta.
 
 **Memoria del proyecto.** `project_metadata` guarda los hechos que el usuario fija en la conversación. Se inserta en el system prompt de cada turno dentro de `<project_metadata>`, así que sobrevive a la ventana:
 
@@ -219,16 +221,93 @@ Si la extracción falla (error del proveedor, salida cortada o JSON inválido), 
 
 El almacenamiento queda aislado tras el protocolo `SessionStore`, con un único punto de guardado por turno: pasar a un almacén compartido como Redis cambia ese módulo y el candado de turno, no el resto.
 
+**Adjuntos.** Un turno puede llevar documentos PDF y Word (`.docx`) en el campo `attachments`, repetido una vez por fichero. El servicio extrae su texto en local y lo antepone al mensaje del usuario dentro de un bloque `<adjuntos>` (ver «Plantillas de prompts»): el modelo recibe texto, nunca el fichero.
+
+```bash
+# Turno con dos documentos: el mensaje puede ser corto, porque el proyecto está en los adjuntos
+curl -s -X POST "http://127.0.0.1:8000/api/v1/sessions/$SESSION_ID/estimate" \
+  --form-string "transcript=Estima el proyecto descrito en los documentos adjuntos." \
+  --form-string "project_type=web_saas" \
+  --form-string "detail_level=medium" \
+  --form-string "output_format=line_items" \
+  -F "attachments=@propuesta.pdf" \
+  -F "attachments=@requisitos.docx"
+```
+
+La respuesta añade un resumen de cada adjunto usado, sin su texto (cifras de ejemplo):
+
+```json
+"attachments": [
+  {"filename": "propuesta.pdf", "type": "pdf", "pages": 3, "pages_without_text": 1, "chars": 4210},
+  {"filename": "requisitos.docx", "type": "docx", "pages": null, "pages_without_text": null, "chars": 1875}
+]
+```
+
+`filename` es el nombre saneado, el mismo que ve el modelo; `chars`, lo que el texto ocupa en el prompt, ya escapado. Sin adjuntos, la lista va vacía.
+
+- **Mensaje.** `transcript` sigue siendo obligatorio y no puede ir vacío, pero el mínimo de 50 caracteres del primer turno solo se exige si el turno no lleva ficheros.
+- **Tipo.** Lo deciden la extensión (`.pdf` o `.docx`, sin distinguir mayúsculas) y la firma del contenido, las dos a la vez. El `Content-Type` que envía el cliente se ignora. No se admiten `.doc`, `.odt`, `.txt` ni imágenes.
+- **Qué se extrae de un PDF.** El texto de todas las páginas, en orden. No hay reconocimiento óptico: una página escaneada no da texto y cuenta en `pages_without_text`. Tampoco se extraen los valores de los formularios ni las anotaciones. El orden de lectura es el que calcula `pypdf`: en documentos a varias columnas o con tablas complejas, el texto puede salir desordenado.
+- **Qué se extrae de un Word.** Los párrafos y las tablas del cuerpo, en el orden del documento, con una línea por fila y las celdas separadas por ` | `. Se incluye el texto de los controles de contenido, de los hipervínculos y de las inserciones con seguimiento de cambios, y no el texto borrado con seguimiento. No se extraen cabeceras, pies, notas, comentarios ni cuadros de texto.
+- **Documentos protegidos.** Un PDF cifrado se rechaza siempre, aunque se abra sin contraseña. Un `.docx` con contraseña no es un documento Word por dentro y se rechaza por su tipo.
+- **Sin recortes.** El texto se normaliza con código (saltos de línea uniformes, sin caracteres de control y sin líneas en blanco repetidas), pero no se resume ni se corta. Un documento del que no sale ningún texto, o que no cabe, se rechaza con un 422 que dice por qué: el modelo nunca estima con medio documento sin que el usuario lo sepa.
+
+| Límite | Variable | Por defecto | Rechazo |
+|---|---|---|---|
+| Ficheros por turno | `ATTACHMENTS_MAX_FILES` (de 0 a 5; con 0, el servicio no admite adjuntos) | 3 | `too_many_attachments` |
+| Tamaño de cada fichero | `ATTACHMENTS_MAX_FILE_BYTES` | 5 MiB | `attachment_too_large` |
+| Páginas de un PDF | `ATTACHMENTS_MAX_PAGES` | 100 | `attachment_too_many_pages` |
+| Tamaño descomprimido de un `.docx` o de un flujo de un PDF | `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES` | 10 MiB | `attachment_package_too_large` (Word) o `attachment_unreadable` (PDF) |
+| Texto del mensaje más el de sus adjuntos | `ESTIMATION_MAX_TRANSCRIPTION_CHARS` | 60.000 caracteres | `attachments_too_long` |
+| Tiempo para extraer todos los adjuntos del turno | `ATTACHMENTS_TIMEOUT_S` | 10 s | `attachment_timeout` |
+| Cuerpo de la petición | Fijo | 32 MiB | 413 |
+
+El texto de los adjuntos no tiene presupuesto propio: comparte los 60.000 caracteres del mensaje. La razón es el umbral de precio de la ventana deslizante. El peor caso de una consulta ya estaba ajustado a él, y un presupuesto aparte para los documentos lo habría superado: el historial conserva siempre el turno más reciente, por grande que sea, así que la consulta siguiente pasaría al tramo caro. Se cuenta el texto ya escapado (`&`, `<` y `>` como entidades), que es lo que de verdad se envía. Unos 60.000 caracteres son del orden de 20 páginas de texto denso; un documento mayor hay que resumirlo o partirlo.
+
+El texto extraído se guarda en el historial con su turno, mientras quepa en la ventana: si se descartara, cambiar el formato o el nivel de detalle en el turno siguiente obligaría al modelo a estimar sin el documento.
+
+**Por qué extracción local.** El ejercicio ofrece dos caminos: enviar el fichero al proveedor para que lo lea el modelo (A) o extraer el texto en el servicio y enviarlo como parte del prompt (B). Se ha elegido el B:
+
+- Con el A, el turno queda atado a un proveedor: el respaldo entre Anthropic y Gemini dejaría de funcionar en cuanto hubiera un documento, porque cada uno recibe los ficheros de una forma distinta.
+- El fichero tendría que reenviarse, o referenciarse, en cada turno del historial, y los tokens que ocupa los decidiría el proveedor. Con el B, el documento es texto: pasa por la misma pasarela, la misma caché y el mismo presupuesto que el mensaje, y su coste se conoce antes de consultar al modelo.
+- El B no lee imágenes ni documentos escaneados, que el A sí leería. Para propuestas y actas en PDF o Word con texto es suficiente, y el rechazo de un documento sin texto lo dice de forma explícita.
+
+**Ficheros hostiles.** Un PDF o un `.docx` puede estar construido para agotar la CPU o la memoria de quien lo abre, y `pypdf` trae límites pensados para no rechazar ningún documento real. El servicio fija los suyos:
+
+- la extracción corre en un hilo, con dos extracciones simultáneas como máximo, así que el resto del servicio sigue respondiendo;
+- ningún flujo de un PDF se expande más allá de `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES` ni se analiza más allá de 300.000 elementos, y nunca se ejecuta un programa externo;
+- un `.docx` se rechaza si declara más de ese máximo descomprimido, y se copia entrada a entrada, por tramos, sin descomprimir de ninguna más de lo que declara: el tamaño que el fichero dice tener no basta como garantía;
+- el plazo `ATTACHMENTS_TIMEOUT_S` se comprueba dentro del propio hilo, también en mitad de una página.
+
+Limitación conocida: un hilo de Python no se puede interrumpir desde fuera, así que el plazo es cooperativo. Un tramo de la biblioteca que no llama a ninguna función (descomprimir un flujo, por ejemplo) no se corta hasta que termina, y el exceso sobre el plazo es lo que dure ese tramo. El peor caso medido con ficheros construidos a propósito es de 4,4 s y unos 160 MiB por extracción. Vigilar el plazo encarece además la extracción entre 1,4 y 6,3 veces (un documento que cabe en el presupuesto tarda menos de 0,5 s). Es asumible para un servicio local; si se expusiera a terceros, el paso siguiente es extraer en un proceso aparte, el único que admite un límite duro de tiempo y de memoria.
+
 **Errores de un turno**, en el orden en que se comprueban:
 
 | Código | Cuándo | Cuerpo |
 |---|---|---|
-| 400 | El cuerpo no es un formulario (JSON, texto o vacío), está mal formado o lleva un campo de más de 1 MiB | `{"detail": "…"}`: un mensaje, sin el texto enviado |
+| 413 | El cuerpo declara más de 32 MiB, o el formulario los supera al leerlo | Texto o JSON, según quién lo detecte: no forma parte del contrato |
+| 400 | El cuerpo no es un formulario (JSON, texto o vacío), está mal formado o lleva un campo de texto de más de 1 MiB | `{"detail": "…"}`: un mensaje, sin el texto enviado |
 | 404 | La sesión no existe o ha caducado (también en `GET`) | `{"detail": {"error_type": "session_not_found", "message"}}` |
-| 422 | Falta un campo, un parámetro no está en su lista o el mensaje está fuera de límites: mínimo 50 caracteres en el primer turno y 1 en los siguientes, máximo `ESTIMATION_MAX_TRANSCRIPTION_CHARS` en todos | El de validación de FastAPI, sin el texto del mensaje |
+| 422 | Un fichero en un campo que no es `attachments` (`attachment_misplaced`) | El de validación de FastAPI, sin el nombre del fichero |
+| 422 | Falta un campo, un parámetro no está en su lista o el mensaje está fuera de límites: mínimo 50 caracteres en el primer turno sin adjuntos y 1 en los demás, máximo `ESTIMATION_MAX_TRANSCRIPTION_CHARS` en todos | El de validación de FastAPI, sin el texto del mensaje |
+| 422 | Un adjunto no válido (ver debajo) | El de validación de FastAPI, con un solo error |
 | 409 | La sesión ya tiene un turno en curso; el segundo no se encola | `{"detail": {"error_type": "session_busy", "message"}}` |
 
-Un identificador que no es un UUID da 422, salvo que el cuerpo tampoco se pueda leer como formulario: ese 400 se comprueba antes que nada. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504). Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
+Los rechazos de los adjuntos llevan un único error, el primero de esta lista:
+
+1. `attachment_not_a_file`: el campo `attachments` lleva texto. Un valor vacío, como el que envía `/docs` cuando no se elige fichero, se ignora.
+2. `too_many_attachments`: más ficheros que `ATTACHMENTS_MAX_FILES`.
+3. Por cada fichero, en orden y sin leerlo: `attachment_empty`, `attachment_too_large` y `attachment_unsupported_type` por su extensión.
+4. `attachment_unsupported_type` por la firma de cualquiera de los ficheros.
+5. Al extraer, fichero a fichero: `attachment_encrypted`, `attachment_too_many_pages`, `attachment_package_too_large`, `attachment_unreadable`, `attachment_no_text`, `attachments_too_long` y `attachment_timeout`.
+
+```json
+{"detail": [{"type": "attachment_too_many_pages", "loc": ["body", "attachments", 1], "msg": "…", "ctx": {"max_pages": 100}}]}
+```
+
+`loc` señala el fichero por su posición entre los adjuntos del turno, desde 0, y nunca por su nombre, que puede ser un dato personal. `ctx` lleva el límite superado (`max_files`, `max_bytes`, `max_pages`, `max_length` o `timeout_s`) y `msg`, en español, dice qué hacer. Los adjuntos se validan y se extraen antes de reservar el turno: un adjunto no válido enviado a una sesión ocupada da 422, no 409.
+
+Un identificador que no es un UUID da 422, salvo que el cuerpo supere el máximo o no se pueda leer como formulario: el 413 y el 400 se comprueban antes que nada. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504). Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
 
 **Privacidad.**
 
@@ -236,6 +315,7 @@ Un identificador que no es un UUID da 422, salvo que el cuerpo tampoco se pueda 
 - Los registros solo muestran sus 8 primeros caracteres, también en la URL que registra uvicorn, y nunca el contenido de la conversación ni de la memoria. No lo envíes como `X-Request-ID`: el servicio descarta el que repite un identificador de la URL de esa misma petición, pero en cualquier otra esa cabecera se registra tal cual.
 - La conversación vive en la memoria del proceso. Una sesión caducada deja de ser accesible al instante, pero su texto no se borra de la memoria hasta que el almacén la descarta: al crear otra sesión, al consultar su identificador o al reiniciar el servicio. `GET` devuelve la memoria, pero ningún endpoint devuelve el texto de los mensajes ni de las estimaciones anteriores.
 - Cada turno envía al proveedor el historial conservado y la memoria; con fallback, también a Google.
+- El texto de un adjunto recibe el mismo trato que el mensaje: se envía al proveedor y queda en el historial, en la memoria del proceso, hasta que la ventana descarta su turno o la sesión caduca. Los ficheros no se guardan: se leen de la subida temporal, que se cierra al terminar la petición, se acepte o se rechace el turno. La respuesta devuelve el nombre saneado de cada adjunto y sus recuentos, nunca su texto.
 - La caché de respuestas sigue activa para las dos consultas. Su clave incluye el system prompt (con la memoria) y todos los mensajes, así que solo acierta cuando se repite exactamente la misma conversación.
 
 ### Plantillas de prompts

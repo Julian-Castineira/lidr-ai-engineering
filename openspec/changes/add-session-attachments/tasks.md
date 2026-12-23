@@ -114,8 +114,8 @@
 
 ## 6. Endpoint: campo `attachments`, errores y respuesta
 
-- [ ] 6.1 Mover el cliente de pruebas de `tests/unit/test_sessions_endpoint.py` (la clase `Api`, la fixture `serve` y sus constantes y funciones auxiliares) a un módulo compartido de `tests/`, sin cambiar su comportamiento, y ampliarlo para enviar ficheros en cualquier campo. Verificar que `tests/unit/test_sessions_endpoint.py` sigue en verde sin cambiar ninguna aserción.
-- [ ] 6.2 Añadir a `tests/unit/test_sessions_endpoint.py` el tercer test del enunciado y escribir `tests/unit/test_session_attachments_endpoint.py`, y verificar que fallan:
+- [x] 6.1 Mover el cliente de pruebas de `tests/unit/test_sessions_endpoint.py` (la clase `Api`, la fixture `serve` y sus constantes y funciones auxiliares) a un módulo compartido de `tests/`, sin cambiar su comportamiento, y ampliarlo para enviar ficheros en cualquier campo. Verificar que `tests/unit/test_sessions_endpoint.py` sigue en verde sin cambiar ninguna aserción.
+- [x] 6.2 Añadir a `tests/unit/test_sessions_endpoint.py` el tercer test del enunciado y escribir `tests/unit/test_session_attachments_endpoint.py`, y verificar que fallan:
   - **test del adjunto (enunciado):** el texto de un PDF generado en el test, «Integración con el ERP Hermes», llega al mensaje de usuario de la consulta de estimación dentro del bloque `<adjuntos>`, y el mismo turno sin el adjunto no lo contiene;
   - turno: los cinco escenarios de «Adjuntos opcionales en el turno» y «Turno con un adjunto» de `estimation-sessions`;
   - mensaje: «Estima este proyecto» con un PDF da 200 en el primer turno; un `transcript` vacío con un PDF da 422 sobre `transcript`; 49 caracteres con el campo `attachments` vacío dan el 422 del mínimo de 50;
@@ -130,12 +130,13 @@
   - ficheros no conservados: los tres escenarios de «Ficheros no conservados»; al terminar la petición, se acepte o se rechace el turno, los ficheros temporales de la subida están cerrados;
   - registro (`capture_logs`): `session_attachments_rejected` en WARNING con `reason` e `index`, y con `error` solo en `attachment_unreadable`, sin el mensaje de la excepción; ningún evento de un turno aceptado o rechazado contiene `ana-perez-contrato` ni «Ana Pérez»; un turno sin adjuntos no emite ninguno de los dos eventos;
   - sin bloqueo: con dos extracciones detenidas en su hilo, un turno sin adjuntos de otra sesión responde 200 sin esperarlas.
-- [ ] 6.3 Escribir en `tests/unit/test_app.py` los tests del arranque y de la documentación, y verificar que fallan:
+- [x] 6.3 Escribir en `tests/unit/test_app.py` los tests del arranque y de la documentación, y verificar que fallan:
   - el arranque crea el extractor con los límites de la configuración;
   - con la aplicación real y su `lifespan`, `GET /health` responde mientras la extracción de un turno está detenida en su hilo (por ejemplo, con un extractor cuyo reloj de prueba espera a un `threading.Event`);
   - `/openapi.json` documenta `attachments` como lista de ficheros no obligatoria, las respuestas 400, 404, 409 y 413, y `attachments` en el modelo de respuesta del turno.
-- [ ] 6.4 Implementar en `app/routers/sessions.py` (decisiones 3, 4, 5, 12 y 15): `max_body_size` en la ruta, la dependencia `files_in_their_field`, el campo `attachments` con su descripción, el mínimo del primer mensaje según haya ficheros, la llamada al extractor desde `validated_turn`, la traducción de `AttachmentError` a 422 en un solo punto que también registra el rechazo, `get_attachment_extractor`, la respuesta 413 y el resumen en la respuesta. Crear el extractor en el `lifespan` de `app/main.py`. El cliente de pruebas inyecta un extractor creado con la configuración del test. Verificar que pasan los tests de 6.2 y 6.3, que los de `tests/unit/test_sessions_endpoint.py` siguen en verde sin cambios, y `ruff` y `mypy`.
-- [ ] 6.5 Actualizar en el README la sección «Sesiones de estimación» y la de estructura, y verificar que los comandos de ejemplo funcionan tal como están escritos (se ejecutan en 9.3):
+- [x] 6.4 Implementar en `app/routers/sessions.py` (decisiones 3, 4, 5, 12 y 15): `max_body_size` en la ruta, la dependencia `files_in_their_field`, el campo `attachments` con su descripción, el mínimo del primer mensaje según haya ficheros, la llamada al extractor desde `validated_turn`, la traducción de `AttachmentError` a 422 en un solo punto que también registra el rechazo, `get_attachment_extractor`, la respuesta 413 y el resumen en la respuesta. Crear el extractor en el `lifespan` de `app/main.py`. El cliente de pruebas inyecta un extractor creado con la configuración del test. Verificar que pasan los tests de 6.2 y 6.3, que los de `tests/unit/test_sessions_endpoint.py` siguen en verde sin cambios, y `ruff` y `mypy`.
+  - Nota de implementación: de los tests que ya existían cambian dos aserciones, las dos porque el contrato gana un campo. `test_turn_response_contract` fija el conjunto exacto de claves de la respuesta del turno, que ahora incluye `attachments` (vacía sin adjuntos), y `test_openapi_documents_the_session_endpoints` fijaba que todos los campos del formulario eran obligatorios, cuando `attachments` no lo es. El resto sigue en verde sin cambios.
+- [x] 6.5 Actualizar en el README la sección «Sesiones de estimación» y la de estructura, y verificar que los comandos de ejemplo funcionan tal como están escritos (se ejecutan en 9.3):
   - el campo `attachments` en la tabla de endpoints y un ejemplo de `curl` con un fichero;
   - un apartado de adjuntos: formatos, qué se extrae y qué no (escaneados, cabeceras, notas, cuadros de texto, formularios y anotaciones), el orden de lectura de un PDF, el presupuesto de 60.000 caracteres compartido con el mensaje y por qué, los límites con sus variables, los PDF cifrados y el plazo;
   - la justificación del camino B frente al A que pide el enunciado (decisión 1);
@@ -143,7 +144,7 @@
   - privacidad: el texto se envía al proveedor y queda en la memoria del proceso hasta que la sesión caduca, y los ficheros no se guardan;
   - la limitación conocida ante ficheros hostiles y el paso siguiente si el servicio se expone (decisión 8);
   - `app/services/attachments.py` y `tests/documents.py` en la estructura.
-- [ ] 6.6 Actualizar `CLAUDE.md` (estructura: `attachments.py`, el campo del turno y sus errores; convención: los documentos de prueba se generan en memoria) y el `context` de `openspec/config.yaml` (adjuntos, `pypdf`, `python-docx`, `anyio`, el 413 y las variables `ATTACHMENTS_*`). Verificar que `openspec validate --specs` sigue pasando y que lo descrito coincide con el código.
+- [x] 6.6 Actualizar `CLAUDE.md` (estructura: `attachments.py`, el campo del turno y sus errores; convención: los documentos de prueba se generan en memoria) y el `context` de `openspec/config.yaml` (adjuntos, `pypdf`, `python-docx`, `anyio`, el 413 y las variables `ATTACHMENTS_*`). Verificar que `openspec validate --specs` sigue pasando y que lo descrito coincide con el código.
 
 ## 7. Registro sin nombres ni contenido
 

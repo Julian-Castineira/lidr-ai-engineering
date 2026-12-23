@@ -4,7 +4,8 @@ import asyncio
 import os
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any
@@ -486,3 +487,27 @@ def settings_without_key() -> Settings:
 @pytest.fixture
 def fake_client() -> Callable[..., FakeClient]:
     return FakeClient
+
+
+@pytest.fixture
+async def serve(settings: Settings, anyio_backend: str) -> AsyncIterator[Callable[..., Any]]:
+    """Fábrica del cliente de pruebas de las sesiones (`tests.session_api.Api`) con la cola de
+    respuestas del LLM; cierra los clientes al terminar."""
+    # Se importa aquí: ese módulo importa los dobles de este.
+    from tests.session_api import BACKUP, PRIMARY, Api
+
+    async with AsyncExitStack() as stack:
+
+        def build(
+            *responses: LiteScript,
+            backup: Sequence[LiteScript] = (),
+            config: Settings | None = None,
+            store: Any = None,
+            extractor: Any = None,
+        ) -> Any:
+            fake = FakeLiteLLM({PRIMARY: list(responses), BACKUP: list(backup)})
+            api = Api(config or settings, fake, store, extractor)
+            stack.push_async_callback(api.client.aclose)
+            return api
+
+        yield build
