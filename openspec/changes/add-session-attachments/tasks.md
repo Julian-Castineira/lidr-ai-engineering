@@ -2,18 +2,18 @@
 
 ## 1. Dependencias y configuración
 
-- [ ] 1.1 Ejecutar `uv add "pypdf>=7.4.2" "python-docx>=1.2.0" "anyio>=4.16.0"` y comprobar que:
+- [x] 1.1 Ejecutar `uv add "pypdf>=7.4.2" "python-docx>=1.2.0" "anyio>=4.16.0"` y comprobar que:
   - las tres aparecen como dependencias directas en `pyproject.toml`;
   - `uv.lock` solo gana `pypdf`, `python-docx` y `lxml`, y ninguna otra versión cambia (`anyio` ya estaba, en la 4.16.0);
   - `uv run pytest` sigue en verde (línea base: 1.021 tests y 13 `live` excluidos) y `uv run mypy app experiments streamlit_app.py` no da errores.
-- [ ] 1.2 Escribir en `tests/unit/test_config.py` los tests de las variables de adjuntos y verificar que fallan:
+- [x] 1.2 Escribir en `tests/unit/test_config.py` los tests de las variables de adjuntos y verificar que fallan:
   - valores por defecto: `ATTACHMENTS_MAX_FILES` 3, `ATTACHMENTS_MAX_FILE_BYTES` 5.242.880, `ATTACHMENTS_MAX_PAGES` 100, `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES` 10.485.760 y `ATTACHMENTS_TIMEOUT_S` 10;
   - `ATTACHMENTS_MAX_FILES` admite 0 y 5 y rechaza 6 y -1; cada una de las otras cuatro rechaza 0 y un valor negativo; el error nombra la variable;
   - `ATTACHMENTS_TIMEOUT_S` admite un valor decimal (`0.5`);
   - con `ATTACHMENTS_MAX_FILES` 5 y `ATTACHMENTS_MAX_FILE_BYTES` 10.485.760, la carga falla con un error que nombra las dos variables; un producto de 31 MiB exactos se acepta;
   - `MAX_TURN_BODY_BYTES` vale 32 MiB;
   - `test_env_example_matches_settings` exige las cinco variables en `.env.example`.
-- [ ] 1.3 Añadir a `app/config.py` las cinco variables (sin el prefijo `LLM_`, con `validation_alias`), las constantes `MAX_TURN_BODY_BYTES` y la del máximo admisible de ficheros, y el validador del producto (decisiones 5 y 18). Documentarlas en `.env.example` con su valor por defecto y una línea de explicación cada una. Verificar que pasan los tests de 1.2 y el resto de `test_config.py`.
+- [x] 1.3 Añadir a `app/config.py` las cinco variables (sin el prefijo `LLM_`, con `validation_alias`), las constantes `MAX_TURN_BODY_BYTES` y la del máximo admisible de ficheros, y el validador del producto (decisiones 5 y 18). Documentarlas en `.env.example` con su valor por defecto y una línea de explicación cada una. Verificar que pasan los tests de 1.2 y el resto de `test_config.py`.
 
 ## 2. Texto, nombre de fichero y tipos
 

@@ -4,7 +4,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -20,6 +20,15 @@ HourlyRate = Annotated[Decimal, Field(gt=0)]
 DEFAULT_ESTIMATION_PROMPT_VERSION = "v3"
 # Versión de esas plantillas que usan los turnos de una sesión: la primera con memoria del proyecto.
 DEFAULT_SESSION_PROMPT_VERSION = "v4"
+# Tamaño máximo del cuerpo de un turno de sesión. Es una constante porque la ruta lo fija al
+# definirse, antes de que exista la configuración; por encima, el servidor responde 413.
+MAX_TURN_BODY_BYTES = 32 * 1024 * 1024
+# Lo que los adjuntos de un turno pueden ocupar como mucho: el resto del cuerpo queda para los
+# campos de texto y los delimitadores del formulario.
+MAX_TURN_ATTACHMENT_BYTES = MAX_TURN_BODY_BYTES - 1024 * 1024
+# Máximo admisible de ATTACHMENTS_MAX_FILES: acota el envoltorio del bloque de adjuntos, que no
+# cuenta en el presupuesto de texto del turno.
+MAX_ATTACHMENT_FILES = 5
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
     "desarrollo": Decimal("62.50"),
@@ -125,6 +134,23 @@ class Settings(BaseSettings):
         default=2_048, ge=1, validation_alias="SESSION_MEMORY_MAX_TOKENS"
     )
     session_memory_effort: Effort = Field(default="low", validation_alias="SESSION_MEMORY_EFFORT")
+    # Adjuntos de un turno de sesión (PDF y Word). Con 0 ficheros, el servicio no los admite.
+    attachments_max_files: int = Field(
+        default=3, ge=0, le=MAX_ATTACHMENT_FILES, validation_alias="ATTACHMENTS_MAX_FILES"
+    )
+    attachments_max_file_bytes: int = Field(
+        default=5 * 1024 * 1024, ge=1, validation_alias="ATTACHMENTS_MAX_FILE_BYTES"
+    )
+    attachments_max_pages: int = Field(default=100, ge=1, validation_alias="ATTACHMENTS_MAX_PAGES")
+    # Lo que puede ocupar, descomprimido, un .docx o un flujo de un PDF: acota la memoria de la
+    # extracción (unos 80 MiB un .docx y unos 160 MiB el peor PDF medido con 10 MiB).
+    attachments_max_uncompressed_bytes: int = Field(
+        default=10 * 1024 * 1024, ge=1, validation_alias="ATTACHMENTS_MAX_UNCOMPRESSED_BYTES"
+    )
+    # Plazo de la extracción de todos los adjuntos de un turno, sin la espera de su turno.
+    attachments_timeout_s: float = Field(
+        default=10.0, gt=0, validation_alias="ATTACHMENTS_TIMEOUT_S"
+    )
 
     @field_validator("fallback_models", mode="before")
     @classmethod
@@ -146,6 +172,18 @@ class Settings(BaseSettings):
                     f"{' o '.join(PROVIDERS)}, o {NO_FALLBACK!r} para desactivarlos."
                 )
         return value
+
+    @model_validator(mode="after")
+    def _check_attachments_fit_in_the_body(self) -> "Settings":
+        total = self.attachments_max_files * self.attachments_max_file_bytes
+        if total > MAX_TURN_ATTACHMENT_BYTES:
+            raise ValueError(
+                "ATTACHMENTS_MAX_FILES x ATTACHMENTS_MAX_FILE_BYTES suma "
+                f"{total} bytes y no puede pasar de {MAX_TURN_ATTACHMENT_BYTES} (31 MiB): un "
+                f"turno con todos sus adjuntos debe caber en el cuerpo máximo de "
+                f"{MAX_TURN_BODY_BYTES} bytes. Baja una de las dos variables."
+            )
+        return self
 
     def api_key_for(self, provider: Provider) -> SecretStr | None:
         return self.anthropic_api_key if provider == "anthropic" else self.gemini_api_key

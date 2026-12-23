@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings
+from app.config import MAX_ATTACHMENT_FILES, MAX_TURN_BODY_BYTES, Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE_KEY = "fake-test-key-not-a-real-secret"
@@ -51,6 +51,11 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "SESSION_PROMPT_VERSION",
         "SESSION_MEMORY_MAX_TOKENS",
         "SESSION_MEMORY_EFFORT",
+        "ATTACHMENTS_MAX_FILES",
+        "ATTACHMENTS_MAX_FILE_BYTES",
+        "ATTACHMENTS_MAX_PAGES",
+        "ATTACHMENTS_MAX_UNCOMPRESSED_BYTES",
+        "ATTACHMENTS_TIMEOUT_S",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -210,6 +215,16 @@ def test_app_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) 
         ("SESSION_PROMPT_VERSION", "4"),
         ("SESSION_PROMPT_VERSION", "../v4"),
         ("SESSION_MEMORY_EFFORT", "turbo"),
+        ("ATTACHMENTS_MAX_FILES", "6"),
+        ("ATTACHMENTS_MAX_FILES", "-1"),
+        ("ATTACHMENTS_MAX_FILE_BYTES", "0"),
+        ("ATTACHMENTS_MAX_FILE_BYTES", "-1"),
+        ("ATTACHMENTS_MAX_PAGES", "0"),
+        ("ATTACHMENTS_MAX_PAGES", "-5"),
+        ("ATTACHMENTS_MAX_UNCOMPRESSED_BYTES", "0"),
+        ("ATTACHMENTS_MAX_UNCOMPRESSED_BYTES", "-1"),
+        ("ATTACHMENTS_TIMEOUT_S", "0"),
+        ("ATTACHMENTS_TIMEOUT_S", "-2.5"),
     ],
 )
 def test_invalid_app_values_name_the_variable(
@@ -366,3 +381,73 @@ def test_empty_session_variables_use_the_defaults(tmp_path: Path) -> None:
     settings = Settings(_env_file=env_file)  # type: ignore[call-arg]
     assert settings.session_prompt_version == "v4"
     assert settings.session_memory_effort == "low"
+
+
+def test_attachment_defaults() -> None:
+    settings = make_settings()
+
+    assert settings.attachments_max_files == 3
+    assert settings.attachments_max_file_bytes == 5_242_880
+    assert settings.attachments_max_pages == 100
+    assert settings.attachments_max_uncompressed_bytes == 10_485_760
+    assert settings.attachments_timeout_s == 10
+
+
+def test_attachment_variables_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILES", "2")
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", "1024")
+    monkeypatch.setenv("ATTACHMENTS_MAX_PAGES", "7")
+    monkeypatch.setenv("ATTACHMENTS_MAX_UNCOMPRESSED_BYTES", "2048")
+    monkeypatch.setenv("ATTACHMENTS_TIMEOUT_S", "0.5")
+    settings = make_settings()
+
+    assert settings.attachments_max_files == 2
+    assert settings.attachments_max_file_bytes == 1_024
+    assert settings.attachments_max_pages == 7
+    assert settings.attachments_max_uncompressed_bytes == 2_048
+    assert settings.attachments_timeout_s == 0.5
+
+
+@pytest.mark.parametrize("value", ["0", "5"])
+def test_attachment_file_count_accepts_its_bounds(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    # 0 desactiva los adjuntos; 5 es el máximo admisible.
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILES", value)
+
+    assert make_settings().attachments_max_files == int(value)
+    assert MAX_ATTACHMENT_FILES == 5
+
+
+def test_turn_body_ceiling_is_32_mib() -> None:
+    assert MAX_TURN_BODY_BYTES == 32 * 1024 * 1024
+
+
+def test_attachment_limits_must_fit_in_the_turn_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILES", "5")
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", "10485760")
+    with pytest.raises(ValidationError) as exc_info:
+        make_settings()
+
+    message = str(exc_info.value)
+    assert "ATTACHMENTS_MAX_FILES" in message
+    assert "ATTACHMENTS_MAX_FILE_BYTES" in message
+
+
+def test_attachment_limits_of_exactly_31_mib_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILES", "1")
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", str(31 * 1024 * 1024))
+
+    assert make_settings().attachments_max_file_bytes == 31 * 1024 * 1024
+
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", str(31 * 1024 * 1024 + 1))
+    with pytest.raises(ValidationError):
+        make_settings()
+
+
+def test_disabled_attachments_ignore_the_body_product(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Con 0 ficheros el producto es 0: cualquier tamaño por fichero cabe.
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILES", "0")
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", str(64 * 1024 * 1024))
+
+    assert make_settings().attachments_max_files == 0
