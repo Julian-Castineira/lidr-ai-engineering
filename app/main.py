@@ -40,8 +40,9 @@ precargados en el contexto. Sin base de datos ni retrieval.
 Las **sesiones de estimación** (`/api/v1/sessions`) encadenan varios mensajes sobre un mismo
 proyecto. Cada turno lleva los turnos anteriores que caben en una ventana deslizante y una
 memoria del proyecto (nombre, equipo, tecnologías, alcance, restricciones y opciones
-descartadas) que se actualiza con cada mensaje y sobrevive a la ventana. Las sesiones viven
-en la memoria del proceso: caducan por inactividad y se pierden al reiniciar el servicio.
+descartadas) que se actualiza con cada mensaje y con sus adjuntos, y sobrevive a la ventana.
+Las sesiones viven en la memoria del proceso: caducan por inactividad y se pierden al
+reiniciar el servicio.
 
 Cada respuesta lleva la cabecera `X-Request-ID` (la recibida, si es válida, o una generada),
 que también identifica todos los eventos de registro de la petición.

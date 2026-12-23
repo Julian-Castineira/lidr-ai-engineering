@@ -192,11 +192,14 @@ async def test_several_attachments_keep_their_order(serve: Serve) -> None:
     assert '<adjunto indice="2">\n<fuente>anexo.docx (Word)</fuente>' in block(user_message(api))
 
 
-async def test_empty_text_value_in_the_field_is_a_turn_without_attachments(serve: Serve) -> None:
+@pytest.mark.parametrize("value", ["", "  \n "], ids=["vacío", "solo espacios"])
+async def test_empty_text_value_in_the_field_is_a_turn_without_attachments(
+    serve: Serve, value: str
+) -> None:
     # Así envían el campo vacío Swagger UI y algunos clientes.
     api = serve(estimation(), extraction())
 
-    response = await api.turn(await api.create(), parts=[("attachments", (None, ""))])
+    response = await api.turn(await api.create(), parts=[("attachments", (None, value))])
 
     assert response.status_code == 200
     assert response.json()["attachments"] == []
@@ -1171,6 +1174,19 @@ async def test_turn_with_attachments_makes_two_extraction_queries(serve: Serve) 
         "message",
         "attachments",
     ]
+
+
+async def test_turn_with_attachments_makes_three_queries_to_the_llm(serve: Serve) -> None:
+    api = serve(estimation(), extraction(), extraction())
+
+    await answered(api, LARAVEL_PDF)
+
+    first, *extractions = api.fake.calls
+    assert "response_format" not in first
+    assert len(extractions) == 2
+    for call in extractions:
+        assert call["response_format"]["json_schema"]["name"] == "memory_update"
+        assert (call["max_tokens"], call["reasoning_effort"]) == (2_048, "low")
 
 
 async def test_message_query_starts_from_the_memory_before_the_turn(serve: Serve) -> None:

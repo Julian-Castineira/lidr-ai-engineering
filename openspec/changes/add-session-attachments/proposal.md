@@ -66,7 +66,7 @@ Objetivo: que un turno pueda llevar varios documentos cuyo texto llega al modelo
 - `estimation-sessions`: el turno acepta `attachments`; el mínimo del primer mensaje depende de si hay adjuntos; el 413 se adelanta al 400 y al 404; la documentación del endpoint incluye el campo y el 413; y la versión de plantillas de las sesiones debe usar los adjuntos cuando están activados.
 - `estimation-context`: la `v4` añade el bloque `<adjuntos>` al mensaje de usuario y las reglas que tratan los adjuntos como datos del proyecto.
 - `structured-logging`: el nombre y el contenido de los adjuntos quedan fuera de los registros y se redactan dos nombres de campo más.
-- `project-memory`: la extracción de la memoria recibe también el texto de los adjuntos, con prioridad para lo que escribe el usuario.
+- `project-memory`: la extracción de la memoria recibe también el texto de los adjuntos, con prioridad para lo que escribe el usuario. Los requisitos de rectificación, fusión, límites, fallo y coste de la extracción se acotan a cada una de las dos consultas.
 
 ## Impact
 

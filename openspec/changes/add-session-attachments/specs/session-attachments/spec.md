@@ -23,7 +23,7 @@ El turno de una sesión SHALL aceptar un campo `attachments` opcional con uno o 
 - **THEN** el bloque de adjuntos contiene el texto del PDF antes que el del documento Word
 
 #### Scenario: Campo vacío
-- **WHEN** se envía un turno cuyo campo `attachments` lleva un valor de texto vacío, o una parte de fichero sin nombre y sin contenido
+- **WHEN** se envía un turno cuyo campo `attachments` lleva un valor de texto vacío o de solo espacios, o una parte de fichero sin nombre y sin contenido
 - **THEN** la respuesta es 200 y el turno se procesa como un turno sin adjuntos
 
 #### Scenario: Adjunto disponible en el turno siguiente
@@ -296,7 +296,7 @@ Todo rechazo de un adjunto SHALL responder 422 con el formato de los errores de 
 - **THEN** `detail` tiene un único error
 
 ### Requirement: Ficheros fuera de su campo
-Un fichero enviado en un campo distinto de `attachments` SHALL rechazarse con 422 y el tipo `attachment_misplaced`, y un valor de texto no vacío enviado en `attachments`, con 422 y el tipo `attachment_not_a_file`. El cuerpo del error no devuelve el nombre del fichero, el nombre de un campo desconocido ni el texto enviado.
+Un fichero enviado en un campo distinto de `attachments` SHALL rechazarse con 422 y el tipo `attachment_misplaced`, y un valor de texto enviado en `attachments`, salvo que esté vacío o solo tenga espacios, con 422 y el tipo `attachment_not_a_file`. El cuerpo del error no devuelve el nombre del fichero, el nombre de un campo desconocido ni el texto enviado.
 
 #### Scenario: Fichero en transcript
 - **WHEN** se envía un fichero llamado `acta.pdf` en el campo `transcript`
@@ -311,7 +311,7 @@ Un fichero enviado en un campo distinto de `attachments` SHALL rechazarse con 42
 - **THEN** la respuesta es 422 con el tipo `attachment_not_a_file` y el cuerpo no contiene «hola»
 
 ### Requirement: Tamaño máximo del cuerpo de un turno
-El servicio SHALL rechazar con 413 un turno cuyo cuerpo declara más de 32 MiB, o cuyo formulario los supera al leerlo. El 413 se adelanta a cualquier otra comprobación, incluidas la del formulario ilegible y la de existencia de la sesión, y no consulta al LLM ni modifica ninguna sesión. El formato del cuerpo de esa respuesta no forma parte del contrato.
+El servicio SHALL rechazar con 413 un turno cuyo cuerpo declara más de 32 MiB, o cuyo formulario los supera al leerlo. Si el cuerpo declara su tamaño, el 413 se adelanta a cualquier otra comprobación, incluidas la del formulario ilegible y la de existencia de la sesión; si no lo declara, un cuerpo que no se puede leer como formulario es antes un 400. El 413 no consulta al LLM ni modifica ninguna sesión, y el formato de su cuerpo no forma parte del contrato.
 
 #### Scenario: Cuerpo declarado demasiado grande
 - **WHEN** se envía un turno cuya cabecera `Content-Length` declara más de 32 MiB
@@ -414,7 +414,7 @@ El servicio SHALL registrar `session_attachments_extracted` al extraer los adjun
 - **THEN** no se emite ninguno de los dos eventos
 
 ### Requirement: Ficheros no conservados
-El servicio MUST NOT guardar los ficheros recibidos: los lee durante la petición y los descarta al terminarla. De un adjunto solo se conserva su texto, dentro del mensaje del turno en el historial de la sesión, con la misma caducidad y los mismos límites que el resto del historial. El estado de la sesión no devuelve ese texto.
+El servicio MUST NOT guardar los ficheros recibidos: los lee durante la petición y los descarta al terminarla. De un adjunto solo se conservan su texto, dentro del mensaje del turno en el historial de la sesión, con la misma caducidad y los mismos límites que el resto del historial, y los hechos que la memoria del proyecto extraiga de él. El estado de la sesión devuelve esa memoria, nunca el texto del adjunto.
 
 #### Scenario: Estado de la sesión sin el texto del adjunto
 - **GIVEN** una sesión con un turno completado que llevaba un PDF con el texto «Integración con el ERP Hermes», y una extracción de la memoria que no devuelve cambios

@@ -1,9 +1,10 @@
 """Turno de una sesión de estimación: compone el prompt, consulta al LLM y guarda el turno.
 
-Un turno son dos consultas, en este orden: la estimación (system prompt con la memoria vigente,
-historial de la sesión y mensaje nuevo) y, si hay estimación, la extracción de los hechos del
-mensaje para actualizar la memoria. La sesión se modifica en un único punto, al final: un turno
-que falla la deja exactamente como estaba.
+Un turno consulta primero la estimación (system prompt con la memoria vigente, historial de la
+sesión y mensaje nuevo) y, si la obtiene, extrae los hechos para actualizar la memoria: una
+consulta para el mensaje y, si el turno lleva adjuntos, otra para lo que estos aportan, que
+solo puede añadir. La sesión se modifica en un único punto, al final: un turno que falla la
+deja exactamente como estaba.
 """
 
 from dataclasses import dataclass, field
@@ -54,9 +55,9 @@ async def run_turn(
     reservado, el estado que se lee al empezar sigue vigente al guardar.
 
     Si la estimación falla devuelve el `QueryError` y no toca la sesión ni consulta la
-    extracción. Si falla la extracción, el turno se guarda igual y la memoria no incorpora los
-    hechos del mensaje. Toda estimación obtenida se guarda, también la truncada: el historial
-    refleja lo que el cliente ha recibido.
+    extracción. Si falla una extracción, el turno se guarda igual y la memoria no incorpora
+    los hechos de esa consulta. Toda estimación obtenida se guarda, también la truncada: el
+    historial refleja lo que el cliente ha recibido.
     """
     settings = settings or get_settings()
     version = settings.session_prompt_version

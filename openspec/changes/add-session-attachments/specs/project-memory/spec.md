@@ -196,3 +196,116 @@ El sistema SHALL registrar cada extracción correcta con un evento `session_memo
 #### Scenario: Origen de cada extracción
 - **WHEN** se completa un turno con un adjunto
 - **THEN** se emiten dos `session_memory_extracted`, el primero con `source` `message` y el segundo con `source` `attachments`
+
+### Requirement: Rectificación de hechos
+La memoria SHALL reflejar las rectificaciones del usuario. Una tecnología que descarta sale de `mentioned_technologies` y pasa a `rejected_options`. Una restricción que retira sale de `explicit_constraints`. Una opción que rechaza se añade a `rejected_options`. Si el usuario vuelve a adoptar una tecnología descartada, esta vuelve a `mentioned_technologies` y sale de `rejected_options`. Solo rectifica la extracción del mensaje: la de los adjuntos no retira ni readopta nada.
+
+#### Scenario: Tecnología descartada
+- **GIVEN** una memoria con `mentioned_technologies` Rails y React
+- **WHEN** el usuario escribe «Ya no usamos Rails» y la extracción del mensaje devuelve Rails como tecnología retirada
+- **THEN** `mentioned_technologies` contiene solo React y `rejected_options` contiene Rails
+
+#### Scenario: Descarte expresado como opción rechazada
+- **GIVEN** una memoria con `mentioned_technologies` Rails y React
+- **WHEN** la extracción del mensaje devuelve Rails solo como opción rechazada
+- **THEN** `mentioned_technologies` contiene solo React y `rejected_options` contiene Rails
+
+#### Scenario: Tecnología readoptada
+- **GIVEN** una memoria con Rails en `rejected_options`
+- **WHEN** la extracción del mensaje devuelve Rails como tecnología añadida
+- **THEN** `mentioned_technologies` contiene Rails y `rejected_options` no
+
+#### Scenario: Restricción retirada
+- **GIVEN** una memoria con la restricción «Entrega antes de marzo»
+- **WHEN** la extracción del mensaje devuelve esa restricción como retirada
+- **THEN** `explicit_constraints` ya no la contiene
+
+#### Scenario: Elemento añadido y retirado a la vez
+- **WHEN** la extracción del mensaje devuelve la misma tecnología como añadida y como retirada
+- **THEN** prevalece la retirada: la tecnología no queda en `mentioned_technologies` y sí en `rejected_options`
+
+#### Scenario: Tecnología de nombre largo
+- **GIVEN** una memoria con una tecnología cuyo nombre, de más de 60 caracteres, se guardó recortado a su límite
+- **WHEN** la extracción del mensaje devuelve el nombre completo como opción rechazada
+- **THEN** la tecnología sale de `mentioned_technologies` y queda en `rejected_options`: no está en las dos listas a la vez
+- **AND** si después la extracción del mensaje la devuelve como tecnología añadida, vuelve a `mentioned_technologies` y sale de `rejected_options`
+
+### Requirement: Fusión determinista
+La fusión de los hechos extraídos con la memoria SHALL hacerla el código, sin consultar al modelo y con el mismo resultado para las mismas entradas. De lo que extrae la consulta del mensaje, un valor nuevo de nombre, equipo o alcance sustituye al anterior y su ausencia conserva el que había, y las listas acumulan los elementos nuevos al final, sin duplicados ni distinción de mayúsculas. Lo que extrae la consulta de los adjuntos solo añade, según su requisito.
+
+#### Scenario: Valores que se conservan
+- **GIVEN** una memoria con `project_name` «Atlas» y `assumed_team_size` 3
+- **WHEN** la extracción del mensaje devuelve solo la tecnología nueva Django
+- **THEN** el nombre y el equipo no cambian y Django queda al final de `mentioned_technologies`
+
+#### Scenario: Sin duplicados
+- **GIVEN** una memoria con `mentioned_technologies` React
+- **WHEN** la extracción del mensaje devuelve «react» y «Django»
+- **THEN** `mentioned_technologies` es React y Django, en ese orden
+
+#### Scenario: Misma entrada, mismo resultado
+- **WHEN** se fusiona dos veces la misma memoria con los mismos hechos extraídos
+- **THEN** las dos memorias resultantes son idénticas
+
+### Requirement: Límites de la memoria
+La memoria MUST estar acotada: `project_name` hasta 80 caracteres, `agreed_scope` hasta 600, `assumed_team_size` entre 1 y 200, `mentioned_technologies` hasta 20 elementos de 60 caracteres, `explicit_constraints` hasta 10 de 160 y `rejected_options` hasta 20 de 80. Un texto más largo se recorta a su límite, un equipo fuera de rango se ignora y una lista llena descarta sus primeros elementos: los que añadió un documento y, después, los más antiguos.
+
+#### Scenario: Texto demasiado largo
+- **WHEN** la extracción devuelve un alcance de 900 caracteres
+- **THEN** `agreed_scope` guarda sus primeros 600 caracteres
+
+#### Scenario: Equipo fuera de rango
+- **GIVEN** una memoria con `assumed_team_size` 3
+- **WHEN** la extracción devuelve un equipo de 0 o de 5.000 personas
+- **THEN** `assumed_team_size` sigue siendo 3
+
+#### Scenario: Lista llena
+- **GIVEN** una memoria con 20 tecnologías que mencionó el usuario
+- **WHEN** la extracción del mensaje devuelve una tecnología nueva
+- **THEN** `mentioned_technologies` tiene 20 elementos, incluye la nueva y ya no contiene la más antigua
+
+### Requirement: Fallo de la extracción sin impacto en el turno
+Si una consulta de extracción falla (error del proveedor, negativa, respuesta truncada o salida que no cumple el esquema), el turno SHALL responder 200 con su estimación y quedar guardado, y la memoria no incorpora los hechos de esa consulta. En un turno con adjuntos, el fallo de una de las dos consultas no impide aplicar la otra. El sistema registra un aviso con la causa, sin contenido.
+
+#### Scenario: Proveedor caído durante la extracción
+- **GIVEN** una memoria con `project_name` «Atlas» y un LLM que responde a la estimación y falla en la extracción
+- **WHEN** se completa el turno
+- **THEN** la respuesta es 200 con la estimación, `turn` incrementado y un `project_metadata` que conserva «Atlas»
+- **AND** se registra `session_memory_extraction_failed` con la categoría del error
+
+#### Scenario: Salida que no cumple el esquema
+- **GIVEN** una extracción que devuelve un texto que no es JSON, o un JSON con un campo de tipo incorrecto o con campos desconocidos
+- **WHEN** se completa el turno
+- **THEN** la respuesta es 200, la memoria no incorpora nada de esa extracción y se registra el aviso con la causa `invalid_output`
+
+#### Scenario: Extracción truncada
+- **GIVEN** una extracción que alcanza el límite de tokens
+- **WHEN** se completa el turno
+- **THEN** la respuesta es 200, la memoria no incorpora nada de esa extracción y se registra el aviso con la causa `truncated`
+
+### Requirement: Coste acotado de la extracción
+La memoria SHALL añadir como máximo una consulta al LLM por turno sin adjuntos y dos por turno con adjuntos, después de la estimación y solo si esta se ha obtenido. Cada consulta usa la misma pasarela que la estimación, con sus reintentos, su respaldo y su caché, y los parámetros `SESSION_MEMORY_MAX_TOKENS` (2.048 por defecto) y `SESSION_MEMORY_EFFORT` (`low` por defecto).
+
+#### Scenario: Dos consultas por turno
+- **WHEN** se completa un turno sin adjuntos, sin aciertos de caché ni errores
+- **THEN** el LLM recibe exactamente dos consultas, primero la de estimación y después la de extracción
+- **AND** la de extracción lleva el esquema de salida, un límite de 2.048 tokens y el nivel de razonamiento `low`
+
+#### Scenario: Tres consultas en un turno con adjuntos
+- **WHEN** se completa un turno con un adjunto, sin aciertos de caché ni errores
+- **THEN** el LLM recibe exactamente tres consultas: la de estimación, la de extracción del mensaje y la de extracción de los adjuntos, en ese orden
+- **AND** las dos de extracción llevan el esquema de salida, un límite de 2.048 tokens y el nivel de razonamiento `low`
+
+#### Scenario: Estimación fallida
+- **GIVEN** un LLM que falla en la estimación de un turno
+- **WHEN** se envía el turno
+- **THEN** no se realiza la consulta de extracción y la memoria no cambia
+
+#### Scenario: Extracción repetida servida por la caché
+- **GIVEN** una extracción ya obtenida para una memoria y un mensaje
+- **WHEN** otra sesión con la misma memoria recibe el mismo mensaje
+- **THEN** la extracción no llama al LLM y la memoria resultante es la misma
+
+#### Scenario: Parámetros inválidos
+- **WHEN** `SESSION_MEMORY_MAX_TOKENS` es menor que 1 o `SESSION_MEMORY_EFFORT` no es un nivel de razonamiento admitido
+- **THEN** la carga de la configuración falla con un error que nombra la variable

@@ -499,7 +499,8 @@ async def read_session(
         "Un adjunto no válido se rechaza con 422 y un único error, que señala el fichero por su "
         "posición. El turno solo se guarda "
         "si se obtiene la estimación; después se actualiza la memoria con los hechos del "
-        "mensaje. Las métricas (`usage`, `latency_ms`, `cost_usd` y `cache_hit`) son las de la "
+        "mensaje y con lo que añadan sus adjuntos, que no pueden sustituir ni retirar nada. "
+        "Las métricas (`usage`, `latency_ms`, `cost_usd` y `cache_hit`) son las de la "
         "consulta de estimación. La versión del prompt es la de las sesiones "
         "(`SESSION_PROMPT_VERSION`) y no se elige por petición."
     ),

@@ -79,7 +79,9 @@ async def test_continuity_second_turn_carries_the_project_memory(serve: Serve) -
 
 async def test_attachment_text_reaches_the_user_message_inside_its_block(serve: Serve) -> None:
     """Test del adjunto: el texto de un PDF generado aquí llega al mensaje enviado al LLM."""
-    api = serve(estimation(), extraction(), estimation(SECOND_ESTIMATION), extraction())
+    # El turno con adjunto hace dos extracciones; la del segundo turno, con la misma memoria
+    # y el mismo mensaje que la primera, sale de la caché.
+    api = serve(estimation(), extraction(), extraction(), estimation(SECOND_ESTIMATION))
     with_pdf, without_pdf = await api.create(), await api.create()
     pdf = documents.text_pdf("Integración con el ERP Hermes")
 

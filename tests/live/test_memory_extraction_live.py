@@ -221,7 +221,7 @@ def live_settings() -> Settings:
 
 
 def test_evaluation_has_the_agreed_number_of_extractions() -> None:
-    # Las ejecuciones con adjuntos hacen dos consultas: la de los adjuntos y la del mensaje.
+    # Las ejecuciones con adjuntos hacen dos consultas: la del mensaje y la de los adjuntos.
     extractions = sum(case.repeat * (2 if case.attachments else 1) for case in CASES)
 
     assert (len(RUNS), extractions) == (16, 22)

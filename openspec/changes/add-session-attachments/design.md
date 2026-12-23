@@ -44,7 +44,7 @@ Motivación y alcance: ver `proposal.md`. Requisitos: ver `specs/`.
 
 **Goals:**
 
-- Que un turno con adjuntos sea un turno normal con más texto: mismo servicio, mismas dos consultas, mismo único punto de guardado.
+- Que un turno con adjuntos sea un turno normal con más texto: mismo servicio, las mismas consultas más una segunda extracción para lo que aportan los adjuntos (decisión 16) y el mismo único punto de guardado.
 - Que ningún documento pueda ampliar el contexto por encima del presupuesto ni salirse de su bloque del prompt.
 - Que el coste en CPU y en memoria de un fichero hostil esté acotado y medido.
 - Que cada rechazo sea un 422 con un tipo propio, sin devolver ni registrar el nombre ni el contenido del fichero.
@@ -176,7 +176,7 @@ El mínimo de 50 caracteres del primer mensaje se exige solo si el turno no llev
 
 **Decisión.** Un fichero es PDF si su nombre termina en `.pdf` y `%PDF-` aparece en sus primeros 1.024 bytes, y Word si termina en `.docx` y empieza por la firma de un ZIP (`PK\x03\x04`). La extensión no distingue mayúsculas. Cualquier otro caso es `attachment_unsupported_type`, incluidos el fichero sin nombre, el `.doc` y la extensión que no coincide con la firma. El `Content-Type` se ignora.
 
-**Por qué.** El `Content-Type` lo escribe el cliente y varía entre navegadores. La extensión dice qué cree el usuario que envía y la firma, qué es: exigir las dos evita abrir con un analizador un fichero de otro formato. Un `.docx` protegido con contraseña no es un ZIP, sino un contenedor OLE2, y cae aquí con un mensaje que sugiere guardar una copia sin protección.
+**Por qué.** El `Content-Type` lo escribe el cliente y varía entre navegadores. La extensión dice qué cree el usuario que envía y la firma, qué es: exigir las dos evita abrir con un analizador un fichero de otro formato. Un `.docx` protegido con contraseña no es un ZIP, sino un contenedor OLE2, y cae aquí como tipo no admitido: su contenido no corresponde a su extensión.
 
 **Alternativas descartadas.**
 
@@ -430,6 +430,8 @@ Las dos consultas parten de la memoria anterior al turno, y no la de los adjunto
 
 **Riesgo que queda.** Un documento puede añadir un hecho falso a un campo vacío o a una lista con hueco: es inherente a leer documentos, el valor pasa por el saneado y los límites, la respuesta de cada turno devuelve la memoria entera y el usuario puede corregirlo con un mensaje. Y ese hecho, una vez en la memoria, vuelve en los turnos siguientes al system prompt de la estimación y a la consulta de extracción del mensaje, como el resto de la memoria: una sola línea, sin `<` ni `>`, de 160 caracteres como máximo en una restricción y 600 en el alcance, y presentada como datos. Que el modelo obedeciera ese texto en un turno posterior ya no lo impide el código. Cerrarlo exige guardar la procedencia de cada hecho y decidir qué ve cada consulta, que cambia el modelo de datos de la memoria: queda fuera de este cambio y se plantea con los guardrails. Para cambiar o retirar con un documento un hecho ya fijado, el usuario tiene que decirlo en el mensaje.
 
+**Casos límite asumidos.** La memoria no guarda la procedencia de cada elemento, así que la prioridad la da solo la posición en la lista. Un elemento que añadió un documento y que el usuario confirma después no se mueve, porque ya está en la lista y no se duplica: sigue al principio y es de los primeros en descartarse si la lista se llena. Y si falla la consulta del mensaje pero no la de los adjuntos, los hechos del mensaje que esta devuelva entran solo como altas y con la prioridad de un documento; el usuario puede repetirlos en el turno siguiente. Ninguno de los dos casos deja entrar nada que la política aditiva no admita.
+
 Alternativas descartadas:
 
 - Una sola consulta y la política aditiva para todo el turno: «Te adjunto la versión 2; ya no usamos HubSpot» dejaría HubSpot en la memoria, en contra de lo que escribe el usuario.
@@ -453,7 +455,7 @@ La evaluación del prompt de extracción pasa al repositorio como prueba `live` 
 **Por qué.**
 
 - Con «Estima este proyecto» y un PDF, hoy la memoria quedaría vacía: los hechos del documento se perderían cuando la ventana descartase ese turno, que es justo lo que la memoria debe evitar.
-- El fusionado y el saneado son los del cambio anterior: lo que salga de un documento pasa por los mismos límites antes de volver al system prompt.
+- El saneado y los límites son los del cambio anterior, y lo que aporta un documento se fusiona con una función propia que solo añade (`merge_additions`): lo que salga de un documento pasa por los mismos límites antes de volver al system prompt.
 - Cambiar un prompt exige un conjunto de casos con resultado esperado, y el del cambio anterior solo existe como script temporal.
 
 **Si se descarta.** Se eliminan el grupo 8 de tareas y el delta de `project-memory`; el resto del cambio no depende de ello.
@@ -539,7 +541,7 @@ La consulta de extracción no pasa de unos 76.000 caracteres.
 - Exigirlo siempre: obligaría a llevar el bloque a una versión que se despliega con los adjuntos desactivados.
 - Comprobarlo en cada turno: un error en producción en lugar de uno al arrancar.
 
-### Contrato de las dos consultas al LLM de un turno con adjuntos
+### Contrato de las consultas al LLM de un turno con adjuntos
 
 | | Estimación | Extracción de memoria |
 |---|---|---|
@@ -550,7 +552,7 @@ La consulta de extracción no pasa de unos 76.000 caracteres.
 | Caché | Sí; la clave cubre el bloque | Sí |
 | Si falla | HTTP según la categoría; la sesión no cambia | El turno responde 200; la memoria no incorpora los hechos de la consulta que falla |
 | Registro por llamada | `prompt_rendered`, `llm_call_*`, `estimation_completed` o `estimation_failed` | `prompt_rendered`, `llm_call_*`, `session_memory_extracted` o `session_memory_extraction_failed` |
-| Antes de las dos | `session_attachments_extracted`, o `session_attachments_rejected` y ninguna consulta | |
+| Antes de la primera | `session_attachments_extracted`, o `session_attachments_rejected` y ninguna consulta | |
 
 Coste y latencia esperados: ver `proposal.md`, apartado LLM.
 
