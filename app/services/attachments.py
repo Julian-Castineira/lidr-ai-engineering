@@ -57,6 +57,13 @@ _PDF_OUTPUT_LIMITS = (
     "array_based_stream_maximum_output_length",
 )
 
+# Bytes que se piden de una entrada del paquete de un documento Word en cada lectura: es también
+# lo máximo que se descomprime de una vez.
+PACKAGE_CHUNK_BYTES = 64 * 1024
+# Métodos de compresión de un paquete que se leen: los que `zipfile` descomprime por tramos con
+# la salida acotada. Un documento Word usa el primero o ninguno.
+_PACKAGE_COMPRESSIONS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
 # Etiquetas de un documento Word (WordprocessingML) que intervienen en su texto.
 _W_PARAGRAPH, _W_TABLE, _W_ROW, _W_CELL = qn("w:p"), qn("w:tbl"), qn("w:tr"), qn("w:tc")
 _W_TEXT = qn("w:t")
@@ -125,6 +132,10 @@ class AttachmentError(Exception):
     def at(self, index: int) -> "AttachmentError":
         """El mismo rechazo, referido al adjunto de esa posición."""
         return AttachmentError(self.reason, index=index, limit=self.limit, cause=self.cause)
+
+
+class UnsupportedCompressionError(Exception):
+    """Una entrada del paquete usa un método de compresión que no se lee."""
 
 
 class _DeadlineExceeded(BaseException):
@@ -275,19 +286,15 @@ def extract_docx(
 
     Lanza `AttachmentError` si el paquete declara más contenido descomprimido que el máximo (se
     comprueba antes de descomprimir nada), si no es un documento Word válido o si no da texto.
-    `check_deadline` se llama en cada bloque del cuerpo.
+    `check_deadline` se llama en cada tramo leído del paquete y en cada bloque del cuerpo.
 
     python-docx abre el paquete y analiza el XML sin resolver entidades, pero el texto no sale
     de su API de lectura, que pierde sin avisar el de los controles de contenido y el de las
     inserciones con seguimiento de cambios: se recorre el árbol del cuerpo.
     """
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as package:
-            # zipfile no entrega más bytes de los declarados, y falla si no coinciden.
-            declared = sum(entry.file_size for entry in package.infolist())
-        if declared > max_uncompressed_bytes:
-            raise AttachmentError("attachment_package_too_large", limit=max_uncompressed_bytes)
-        document = docx.Document(io.BytesIO(data))
+        package = _verified_package(data, max_uncompressed_bytes, check_deadline)
+        document = docx.Document(package)
         lines = list(_block_lines(document.element.body, check_deadline))
     except AttachmentError:
         raise
@@ -297,6 +304,47 @@ def extract_docx(
     if not text:
         raise AttachmentError("attachment_no_text")
     return ExtractedText(text=text)
+
+
+def _verified_package(
+    data: bytes, max_uncompressed_bytes: int, check_deadline: Callable[[], None]
+) -> io.BytesIO:
+    """Copia sin comprimir del paquete, con lo que de verdad se ha leído de cada entrada.
+
+    El tamaño que declara una entrada lo escribe quien crea el fichero. `zipfile` no entrega más
+    bytes de los declarados, pero `ZipFile.read`, que es como lee python-docx, descomprime antes
+    la entrada entera, hasta 2 GiB, y recorta después: un `.docx` de 334 KiB que declaraba menos
+    de 1 MiB ocupó 602 MiB. Leída por tramos, cada descompresión está acotada y el total no pasa
+    de lo declarado, que ya se ha comparado con el máximo; python-docx abre después esta copia,
+    donde no queda nada por descomprimir.
+    """
+    verified = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(data)) as package,
+        zipfile.ZipFile(verified, "w", zipfile.ZIP_STORED) as copy,
+    ):
+        entries = package.infolist()
+        if sum(entry.file_size for entry in entries) > max_uncompressed_bytes:
+            raise AttachmentError("attachment_package_too_large", limit=max_uncompressed_bytes)
+        total = 0
+        # De dos entradas con el mismo nombre vale la última, como en `ZipFile.read`.
+        for entry in {entry.filename: entry for entry in entries}.values():
+            if entry.is_dir():
+                continue
+            if entry.compress_type not in _PACKAGE_COMPRESSIONS:
+                raise UnsupportedCompressionError
+            with package.open(entry) as source, copy.open(entry.filename, "w") as target:
+                while chunk := source.read(PACKAGE_CHUNK_BYTES):
+                    check_deadline()
+                    # No debería ocurrir: es la garantía de `zipfile`, comprobada por si cambia.
+                    total += len(chunk)
+                    if total > max_uncompressed_bytes:
+                        raise AttachmentError(
+                            "attachment_package_too_large", limit=max_uncompressed_bytes
+                        )
+                    target.write(chunk)
+    verified.seek(0)
+    return verified
 
 
 def _children(container: BaseOxmlElement) -> Iterator[BaseOxmlElement]:

@@ -3,6 +3,8 @@
 import dataclasses
 import io
 import time
+import tracemalloc
+import zipfile
 from collections.abc import Callable
 
 import pypdf
@@ -505,6 +507,81 @@ def test_package_within_the_uncompressed_maximum_is_read() -> None:
     assert result.text.startswith("Alcance ficticio del proyecto\nAlcance ficticio")
 
 
+@pytest.mark.parametrize(
+    ("matching_checksum", "error_class"), [(True, "XMLSyntaxError"), (False, "BadZipFile")]
+)
+def test_package_expanding_beyond_what_it_declares_is_never_expanded(
+    matching_checksum: bool, error_class: str
+) -> None:
+    # 64 MiB reales tras 1.000 bytes declarados: la suma de lo declarado queda bajo el máximo.
+    data = documents.docx_expanding_beyond_declared(
+        64 * MIB, declared_bytes=1000, matching_checksum=matching_checksum
+    )
+    assert len(data) < 200 * 1024
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(AttachmentError) as exc_info:
+            docx(data)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert exc_info.value.reason == "attachment_unreadable"
+    assert exc_info.value.cause == error_class
+    # `ZipFile.read` descomprime la entrada entera antes de recortarla a lo declarado: con ella,
+    # el pico pasa de 128 MiB.
+    assert peak < 16 * MIB
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_package_with_another_compression_method_is_unreadable(method: int) -> None:
+    # Solo se leen los métodos cuya descompresión se puede acotar tramo a tramo.
+    with pytest.raises(AttachmentError) as exc_info:
+        docx(documents.docx_compressed_with(method))
+
+    assert exc_info.value.reason == "attachment_unreadable"
+    assert exc_info.value.cause == "UnsupportedCompressionError"
+
+
+def test_word_document_is_opened_from_the_verified_copy_of_the_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = documents.word_document("Alcance del proyecto")
+    opened: list[bytes] = []
+    real_document = Document
+
+    def spy(package: io.BytesIO) -> object:
+        opened.append(package.getvalue())
+        return real_document(package)
+
+    monkeypatch.setattr("app.services.attachments.docx.Document", spy)
+
+    assert docx(data).text == "Alcance del proyecto"
+    (copy,) = opened
+    assert copy != data
+    with zipfile.ZipFile(io.BytesIO(data)) as original, zipfile.ZipFile(io.BytesIO(copy)) as kept:
+        assert kept.namelist() == original.namelist()
+        assert all(kept.read(name) == original.read(name) for name in original.namelist())
+        # Sin comprimir: lo que se abre es lo que se ha leído, byte a byte.
+        assert {entry.compress_type for entry in kept.infolist()} == {zipfile.ZIP_STORED}
+
+
+def test_word_deadline_is_checked_while_reading_the_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(_package: object) -> object:
+        raise AssertionError("el paquete no debe abrirse: el plazo vence al leerlo")
+
+    monkeypatch.setattr("app.services.attachments.docx.Document", never)
+    check = FailingAfter(3)
+
+    with pytest.raises(_DeadlineExceeded):
+        docx(documents.docx_declaring(1 * MIB), check_deadline=check)
+
+    assert check.calls == 3
+
+
 def test_word_document_without_text_is_rejected() -> None:
     document = documents.new_document()
     documents.set_header(document, "Solo cabecera")
@@ -516,19 +593,36 @@ def test_word_document_without_text_is_rejected() -> None:
     assert exc_info.value.reason == "attachment_no_text"
 
 
+def deadline_checks(data: bytes) -> int:
+    """Veces que la extracción de un documento Word comprueba el plazo."""
+    check = FailingAfter(10**9)
+    docx(data, check_deadline=check)
+    return check.calls
+
+
+def test_word_deadline_is_checked_once_per_body_block() -> None:
+    # Los dos paquetes se leen en los mismos tramos: la diferencia son los bloques del cuerpo.
+    few = documents.word_document(*[f"Párrafo {index}" for index in range(10)])
+    many = documents.word_document(*[f"Párrafo {index}" for index in range(210)])
+
+    assert deadline_checks(many) - deadline_checks(few) == 200
+
+
+def test_word_deadline_is_checked_once_per_table_row() -> None:
+    table = [["a", "b"], ["c", "d"], ["e", "f"]]
+
+    with_table = deadline_checks(documents.word_document("uno", table, "dos"))
+
+    # Un bloque más (la tabla) y sus tres filas.
+    assert with_table - deadline_checks(documents.word_document("uno", "dos")) == 4
+
+
 def test_word_deadline_cuts_between_two_body_blocks() -> None:
     data = documents.word_document(*[f"Párrafo {index}" for index in range(200)])
-    check = FailingAfter(20)
+    while_reading_the_package = deadline_checks(data) - 200
+    check = FailingAfter(while_reading_the_package + 20)
 
     with pytest.raises(_DeadlineExceeded):
         docx(data, check_deadline=check)
 
-    assert check.calls == 20
-
-
-def test_word_deadline_is_checked_once_per_body_block() -> None:
-    check = FailingAfter(10**9)
-
-    docx(documents.word_document("uno", [["a", "b"], ["c", "d"]], "dos"), check_deadline=check)
-
-    assert check.calls >= 3
+    assert check.calls == while_reading_the_package + 20

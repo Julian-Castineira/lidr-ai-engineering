@@ -5,6 +5,7 @@ la razón equivocada.
 """
 
 import io
+import struct
 import zipfile
 import zlib
 
@@ -190,6 +191,40 @@ def test_docx_declares_its_uncompressed_size(valid_xml: bool) -> None:
     with zipfile.ZipFile(io.BytesIO(data)) as package:
         assert package.getinfo("word/document.xml").file_size == 20 * MIB
         assert sum(entry.file_size for entry in package.infolist()) > 20 * MIB
+
+
+@pytest.mark.parametrize("matching_checksum", [True, False])
+def test_docx_expands_beyond_what_it_declares(matching_checksum: bool) -> None:
+    data = documents.docx_expanding_beyond_declared(
+        8 * MIB, declared_bytes=1000, matching_checksum=matching_checksum
+    )
+
+    assert len(data) < 200 * 1024
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        entry = package.getinfo("word/document.xml")
+        assert entry.file_size == 1000
+        assert sum(item.file_size for item in package.infolist()) < 1 * MIB
+        # El contenido real de la entrada, descomprimido sin fiarse de lo que declara.
+        raw = data[entry.header_offset :]
+        name_length, extra_length = struct.unpack_from("<HH", raw, 26)
+        stream = raw[30 + name_length + extra_length :][: entry.compress_size]
+        assert len(zlib.decompressobj(-zlib.MAX_WBITS).decompress(stream)) == 8 * MIB
+        if matching_checksum:
+            # Una lectura por tramos entrega lo declarado y no detecta nada.
+            with package.open(entry) as part:
+                assert part.read(4096) == b" " * 1000
+        else:
+            with pytest.raises(zipfile.BadZipFile), package.open(entry) as part:
+                part.read(4096)
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_docx_compressed_with_another_method_is_a_real_document(method: int) -> None:
+    data = documents.docx_compressed_with(method)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        assert {entry.compress_type for entry in package.infolist()} == {method}
+    assert Document(io.BytesIO(data)).paragraphs[0].text == "Texto"
 
 
 def test_big_docx_with_valid_xml_is_a_real_document() -> None:

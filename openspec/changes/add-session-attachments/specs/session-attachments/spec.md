@@ -168,7 +168,7 @@ El servicio SHALL rechazar con 422 un PDF cifrado o protegido, aunque se abra si
 - **THEN** la respuesta es 422 con el tipo `attachment_unreadable`
 
 ### Requirement: Documento Word que no se puede usar
-El servicio SHALL rechazar con 422 un `.docx` que no es un documento Word válido (`attachment_unreadable`) y uno cuyo contenido declara, descomprimido, más de `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES` bytes, 10 MiB por defecto (`attachment_package_too_large`). El tamaño se comprueba antes de descomprimir nada.
+El servicio SHALL rechazar con 422 un `.docx` que no es un documento Word válido (`attachment_unreadable`) y uno cuyo contenido declara, descomprimido, más de `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES` bytes, 10 MiB por defecto (`attachment_package_too_large`). El tamaño se comprueba antes de descomprimir nada, y de ninguna entrada del paquete se descomprime más de lo que declara.
 
 #### Scenario: ZIP que no es un documento Word
 - **WHEN** se envía un fichero ZIP con un fichero de texto dentro, llamado `informe.docx`
@@ -182,6 +182,15 @@ El servicio SHALL rechazar con 422 un `.docx` que no es un documento Word válid
 - **GIVEN** un máximo de 10 MiB de contenido descomprimido
 - **WHEN** se envía un `.docx` de 100 KiB cuyo contenido declara 20 MiB descomprimido
 - **THEN** la respuesta es 422 con el tipo `attachment_package_too_large` y el máximo admitido
+
+#### Scenario: Paquete que declara menos de lo que ocupa
+- **GIVEN** un máximo de 10 MiB de contenido descomprimido
+- **WHEN** se envía un `.docx` de menos de 200 KiB cuyo `word/document.xml` declara 1.000 bytes y se expande a 64 MiB
+- **THEN** la respuesta es 422 con el tipo `attachment_unreadable`, y el servicio no llega a descomprimir esos 64 MiB
+
+#### Scenario: Paquete con otro método de compresión
+- **WHEN** se envía un documento Word válido cuyas entradas están comprimidas con bzip2 o con LZMA
+- **THEN** la respuesta es 422 con el tipo `attachment_unreadable`
 
 ### Requirement: Adjunto sin texto extraíble
 Un adjunto del que no se obtiene ningún texto SHALL rechazarse con 422 y el tipo `attachment_no_text`, con un mensaje que indica que el documento puede estar escaneado. El turno no se procesa con un adjunto vacío.

@@ -60,6 +60,8 @@
   - un documento sin texto en el cuerpo: `attachment_no_text`;
   - plazo: con una función de comprobación que vence tras N llamadas, el recorrido se corta entre dos bloques del cuerpo.
 - [x] 3.5 Implementar `extract_docx` (decisión 9). Verificar que pasan los tests de 3.4, `ruff` y `mypy`, y que `app/services/attachments.py` no importa FastAPI.
+- [x] 3.6 (Añadida tras la revisión de seguridad del grupo 3.) Añadir a `tests/documents.py` un `.docx` cuyo `word/document.xml` declara menos de lo que ocupa, con la suma de comprobación coherente o no, y un documento Word comprimido con otro método; y escribir en `tests/unit/test_attachment_extraction.py` los tests de los escenarios «Paquete que declara menos de lo que ocupa» (con el pico de memoria medido, por debajo de 16 MiB para 64 MiB reales) y «Paquete con otro método de compresión», el de que `python-docx` abre la copia verificada y el de que el plazo se comprueba al leer el paquete. Verificar que el primero falla con la implementación de 3.5 (148 MiB de pico).
+- [x] 3.7 Leer el paquete por tramos y abrir una copia sin comprimir (decisión 9, pasos 2 y 3). Verificar que pasan los tests de 3.6 y el resto del grupo, `ruff` y `mypy`.
 
 ## 4. `AttachmentExtractor`: límites, presupuesto, plazo y concurrencia
 

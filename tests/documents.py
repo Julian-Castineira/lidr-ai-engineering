@@ -7,6 +7,7 @@ de la biblioteca que se prueba y para escribir los casos hostiles igual que los 
 
 import io
 import random
+import struct
 import zipfile
 import zlib
 from collections.abc import Mapping, Sequence
@@ -385,6 +386,55 @@ def docx_declaring(uncompressed_bytes: int, *, valid_xml: bool = True) -> bytes:
         for entry in source.infolist():
             data = body if entry.filename == "word/document.xml" else source.read(entry)
             target.writestr(entry.filename, data)
+    return out.getvalue()
+
+
+def docx_expanding_beyond_declared(
+    real_bytes: int, *, declared_bytes: int = 1000, matching_checksum: bool = True
+) -> bytes:
+    """`.docx` cuyo `word/document.xml` declara `declared_bytes` y se expande a `real_bytes`.
+
+    El tamaño que declara una entrada lo escribe quien crea el fichero, y nada obliga a que sea
+    el de su contenido. Con `matching_checksum`, la suma de comprobación declarada es la de los
+    primeros `declared_bytes`: una lectura recortada a lo declarado no detecta nada.
+    """
+    name = "word/document.xml"
+    body = b" " * real_bytes
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(word_document("Texto"))) as source,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for entry in source.infolist():
+            target.writestr(entry.filename, body if entry.filename == name else source.read(entry))
+    raw = bytearray(out.getvalue())
+    checksum = zlib.crc32(body[:declared_bytes]) if matching_checksum else None
+    # La cabecera local de la entrada y su ficha en el directorio central repiten los dos datos,
+    # cada una con su firma y sus posiciones (suma, tamaño, longitud del nombre y nombre).
+    for signature, at_checksum, at_size, at_name_length, at_name in (
+        (b"PK\x03\x04", 14, 22, 26, 30),
+        (b"PK\x01\x02", 16, 24, 28, 46),
+    ):
+        start = raw.find(signature)
+        while start >= 0:
+            (name_length,) = struct.unpack_from("<H", raw, start + at_name_length)
+            if raw[start + at_name : start + at_name + name_length] == name.encode():
+                struct.pack_into("<I", raw, start + at_size, declared_bytes)
+                if checksum is not None:
+                    struct.pack_into("<I", raw, start + at_checksum, checksum)
+            start = raw.find(signature, start + 4)
+    return bytes(raw)
+
+
+def docx_compressed_with(method: int) -> bytes:
+    """Documento Word válido cuyas entradas usan otro método de compresión de `zipfile`."""
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(word_document("Texto"))) as source,
+        zipfile.ZipFile(out, "w", method) as target,
+    ):
+        for entry in source.infolist():
+            target.writestr(entry.filename, source.read(entry))
     return out.getvalue()
 
 

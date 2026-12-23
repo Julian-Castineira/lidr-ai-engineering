@@ -31,6 +31,7 @@ Motivación y alcance: ver `proposal.md`. Requisitos: ver `specs/`.
 | `python-docx`: API de alto nivel | `iter_inner_content()` y `Paragraph.text` pierden sin avisar el texto de las inserciones con seguimiento de cambios (`w:ins`) y de los controles de contenido (`w:sdt`). `row.cells` devuelve dos veces una celda combinada, y `cell.text` no incluye una tabla anidada. |
 | `python-docx`: recorrido del árbol del cuerpo | Recupera esos textos, cuenta una vez la celda combinada y excluye el texto borrado y las cabeceras. Coincide con `Paragraph.text` en un documento sin esos elementos. Pasa `mypy --strict`. |
 | `.docx`: memoria y errores | Un `.docx` de 105 KiB con un `document.xml` de 20 MiB ocupa 157 MiB al abrirlo y recorrerlo (7,8 veces el XML), en 0,6 s; uno de 71 KiB con 10 MiB, 79 MiB en 0,33 s. El tamaño descomprimido declarado se lee sin descomprimir. Un ZIP no válido lanza `BadZipFile`; sin `[Content_Types].xml`, `KeyError`; otro tipo de paquete, `ValueError`. `python-docx` no resuelve entidades XML. |
+| `.docx`: tamaño declarado frente al real (medido durante la implementación, tras la revisión de seguridad del grupo 3) | `zipfile` no entrega más bytes de los que declara una entrada, pero `ZipFile.read`, que es como lee `python-docx`, descomprime antes la entrada entera, hasta 2 GiB, y recorta después. Un `.docx` de 334 KiB cuyo `document.xml` declara 1.000 bytes y se expande a 300 MiB: 602 MiB de pico. Leído por tramos de 64 KiB (`ZipExtFile.read(n)` acota cada descompresión): 2 MiB y 0,01 s. Con bzip2 y LZMA la descompresión por tramos depende de la versión de Python. |
 | PDF de prueba escrito a mano | Un PDF generado como bytes, sin ninguna biblioteca (objetos, tabla de referencias y flujos, con o sin compresión), se lee con `pypdf` en modo estricto: tres páginas, una en blanco, texto con acentos, `€`, `&` y `<` idéntico al de origen, y formularios internos. |
 | Limitador propio de hilos (`anyio` 4.16.0) | `to_thread.run_sync(..., limiter=CapacityLimiter(2))`: dos llamadas a la vez y la tercera espera sin bloquear el bucle de eventos. No comparte capacidad con el limitador por defecto, que usan las dependencias síncronas. Se puede crear fuera del bucle. |
 | Documentos en el prompt (documentación oficial de Anthropic, con Context7) | Los documentos largos, al principio del mensaje y la petición al final; cada documento en su etiqueta, con subetiquetas para la fuente y el contenido. |
@@ -238,8 +239,9 @@ Al vencer se lanza una señal interna, `_DeadlineExceeded`, que hereda de `BaseE
 **Decisión.**
 
 1. Antes de abrir nada, se suma el tamaño descomprimido que declara cada entrada del ZIP. Si pasa de `ATTACHMENTS_MAX_UNCOMPRESSED_BYTES`, el fichero se rechaza con `attachment_package_too_large`.
-2. `docx.Document(BytesIO(datos))` valida el paquete y analiza el XML. Cualquier error es `attachment_unreadable`.
-3. El texto sale de recorrer `document.element.body`:
+2. Cada entrada se lee por tramos de 64 KiB (`PACKAGE_CHUNK_BYTES`), comprobando el plazo en cada uno, y se copia a un paquete nuevo en memoria, sin comprimir. Solo se leen las entradas sin comprimir o con deflate; cualquier otro método es `attachment_unreadable`.
+3. `docx.Document(copia)` valida el paquete y analiza el XML. Cualquier error es `attachment_unreadable`.
+4. El texto sale de recorrer `document.element.body`:
    - bloques en orden: párrafos (`w:p`) y tablas (`w:tbl`), entrando en los controles de contenido (`w:sdt`);
    - texto de un párrafo: sus `w:t`, con `w:tab` como tabulador y `w:br` como salto de línea. Se incluyen hipervínculos e inserciones con seguimiento (`w:ins`). Se saltan el texto borrado o movido (`w:del`, `w:moveFrom`), los dibujos y cuadros de texto y las propiedades;
    - tablas: una línea por fila, con las celdas unidas por ` | ` y los párrafos de una celda por un espacio. Una celda combinada cuenta una vez, y una tabla anidada se escribe después de la fila que la contiene.
@@ -247,7 +249,9 @@ Al vencer se lanza una señal interna, `_DeadlineExceeded`, que hereda de `BaseE
 **Por qué.**
 
 - `python-docx` aporta lo difícil: abrir el paquete, localizar la parte principal y analizar el XML sin resolver entidades. Lo que no sirve es su API de lectura, que pierde texto sin avisar justo en documentos habituales en una propuesta: plantillas con controles de contenido y documentos revisados con seguimiento de cambios.
-- El tamaño declarado se puede fiar: `zipfile` no devuelve más bytes de los declarados, y falla si el contenido no coincide.
+- El tamaño declarado lo escribe quien crea el fichero, y solo acota la memoria si nada se descomprime de golpe. `zipfile` no devuelve más bytes de los declarados, pero `ZipFile.read` descomprime antes la entrada entera: 602 MiB medidos con un fichero de 334 KiB. Leyendo por tramos, cada descompresión produce 64 KiB como mucho y el total no pasa de lo declarado.
+- `python-docx` abre la copia, no el fichero recibido: así no hay ninguna segunda lectura que pueda expandir lo que la primera no vio. La copia ocupa como mucho el máximo descomprimido.
+- Un documento Word usa deflate. En bzip2 y LZMA, que la descompresión por tramos esté acotada depende de la versión de Python: no se leen.
 - El recorrido usa nombres de etiqueta del estándar, no la estructura interna de la biblioteca.
 
 **Alternativas descartadas.**
@@ -256,6 +260,8 @@ Al vencer se lanza una señal interna, `_DeadlineExceeded`, que hereda de `BaseE
 - Analizar el XML sin `python-docx` (`zipfile` y `lxml`): habría que reimplementar la validación del paquete y la configuración segura del analizador.
 - `docx2txt` o `mammoth`: otra dependencia, y la misma falta de control sobre lo que se incluye.
 - Límite al número de entradas del ZIP: el tamaño total ya acota la memoria.
+- Fiarse del tamaño declarado y abrir el fichero recibido (la primera versión de esta decisión): es el fallo medido.
+- Descomprimir cada entrada con `zlib` al margen de `zipfile`, para detectar la que ocupa más de lo que declara: lo que sobra nunca se descomprime, así que no hay nada más que acotar; la entrada recortada falla después por su suma de comprobación o por su XML.
 
 ### 10. Normalización del texto, con código
 
