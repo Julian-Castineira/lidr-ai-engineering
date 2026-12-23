@@ -434,6 +434,24 @@ def test_attachment_limits_must_fit_in_the_turn_body(monkeypatch: pytest.MonkeyP
     assert "ATTACHMENTS_MAX_FILE_BYTES" in message
 
 
+def test_attachment_limits_error_does_not_carry_the_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # El error de un validador de modelo incluiría todas las variables leídas, con las claves.
+    password = "fake-pass-not-a-real-secret"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("CACHE_URL", f"redis://:{password}@localhost:6379/0")
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILES", "5")
+    monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", "10485760")
+    with pytest.raises(ValidationError) as exc_info:
+        make_settings()
+
+    exposed = str(exc_info.value) + repr(exc_info.value.errors()) + exc_info.value.json()
+    assert FAKE_KEY not in exposed
+    assert password not in exposed
+
+
 def test_attachment_limits_of_exactly_31_mib_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ATTACHMENTS_MAX_FILES", "1")
     monkeypatch.setenv("ATTACHMENTS_MAX_FILE_BYTES", str(31 * 1024 * 1024))

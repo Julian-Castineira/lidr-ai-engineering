@@ -4,7 +4,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -173,17 +173,24 @@ class Settings(BaseSettings):
                 )
         return value
 
-    @model_validator(mode="after")
-    def _check_attachments_fit_in_the_body(self) -> "Settings":
-        total = self.attachments_max_files * self.attachments_max_file_bytes
-        if total > MAX_TURN_ATTACHMENT_BYTES:
+    @field_validator("attachments_max_file_bytes")
+    @classmethod
+    def _check_attachments_fit_in_the_body(cls, value: int, info: ValidationInfo) -> int:
+        """Un turno con todos sus adjuntos debe caber en el cuerpo máximo.
+
+        Es un validador de campo, no de modelo: el error de uno de modelo lleva como entrada
+        todas las variables leídas, incluidas las claves de los proveedores.
+        """
+        # Ausente si ATTACHMENTS_MAX_FILES ya ha fallado: ese error basta.
+        max_files = info.data.get("attachments_max_files")
+        if max_files is not None and max_files * value > MAX_TURN_ATTACHMENT_BYTES:
             raise ValueError(
-                "ATTACHMENTS_MAX_FILES x ATTACHMENTS_MAX_FILE_BYTES suma "
-                f"{total} bytes y no puede pasar de {MAX_TURN_ATTACHMENT_BYTES} (31 MiB): un "
-                f"turno con todos sus adjuntos debe caber en el cuerpo máximo de "
-                f"{MAX_TURN_BODY_BYTES} bytes. Baja una de las dos variables."
+                f"ATTACHMENTS_MAX_FILES ({max_files}) por ATTACHMENTS_MAX_FILE_BYTES no puede "
+                f"pasar de {MAX_TURN_ATTACHMENT_BYTES} bytes (31 MiB): un turno con todos sus "
+                f"adjuntos debe caber en el cuerpo máximo de {MAX_TURN_BODY_BYTES} bytes. Baja "
+                "una de las dos variables."
             )
-        return self
+        return value
 
     def api_key_for(self, provider: Provider) -> SecretStr | None:
         return self.anthropic_api_key if provider == "anthropic" else self.gemini_api_key
