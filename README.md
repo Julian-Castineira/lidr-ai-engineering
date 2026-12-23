@@ -200,12 +200,12 @@ El system prompt no forma parte del historial: se genera en cada turno con la me
 
 Se actualiza después de cada estimación, en dos pasos:
 
-1. **Extracción con el LLM.** Una segunda consulta, con salida estructurada (JSON con esquema estricto) y esfuerzo `low`, recibe la memoria vigente y el mensaje del usuario, nunca la estimación, y devuelve solo los cambios: valores nuevos, altas y bajas. Como no devuelve la memoria entera, no puede borrar un hecho por omitirlo.
-2. **Fusión con código.** Una función pura valida esos cambios y los aplica: deja cada texto en una línea, sin `<`, `>` ni caracteres de control y con longitud máxima; no duplica elementos; mueve a `rejected_options` lo que el usuario retira y limita el tamaño de cada lista.
+1. **Extracción con el LLM.** Una segunda consulta, con salida estructurada (JSON con esquema estricto), recibe la memoria vigente y el mensaje del usuario, nunca la estimación, y devuelve solo los cambios: valores nuevos, altas y bajas. Como no devuelve la memoria entera, no puede borrar un hecho por omitirlo. Su esfuerzo de razonamiento (`SESSION_MEMORY_EFFORT`, `low` por defecto) y su máximo de tokens de salida (`SESSION_MEMORY_MAX_TOKENS`, 2.048) son configurables.
+2. **Fusión con código.** Una función pura valida esos cambios y los aplica: deja cada texto en una línea, sin `<`, `>` ni caracteres de control y con longitud máxima; no duplica elementos; mueve a `rejected_options` las tecnologías que el usuario retira y limita el tamaño de cada lista.
 
 De la estimación solo se toma el nombre del título (`## Estimación: <nombre>`), y solo si el usuario no ha dado uno: un supuesto del modelo que entrara en la memoria volvería a él en el turno siguiente como hecho acordado.
 
-Si la extracción falla (error del proveedor, salida cortada o JSON inválido), el turno se responde igual: la memoria queda como estaba, `memory_updated` es `false` y se registra el aviso `session_memory_extraction_failed`.
+Si la extracción falla (error del proveedor, salida cortada o JSON inválido), el turno se responde igual: la memoria no incorpora los hechos de ese mensaje y se registra el aviso `session_memory_extraction_failed`. `memory_updated` es `false`, salvo que el proyecto aún no tuviera nombre: el del título de la estimación se toma igualmente.
 
 **Por qué un extractor LLM y no una heurística.** El ejercicio admite las dos vías. Unas expresiones regulares sobre el mensaje son gratis y deterministas, pero no entienden «seremos tres» ni «ya no usamos Rails», y la memoria existe justo para eso: recordar lo que el usuario fija y olvidar lo que rectifica. El extractor entiende el lenguaje natural a cambio de una segunda consulta por turno. Para que eso no deje al modelo escribir libremente en un texto que vuelve al system prompt, el modelo solo propone cambios y el código decide: valida el JSON con Pydantic, sanea, aplica los límites y resuelve las rectificaciones. Lo determinista se queda en código: la fusión y el nombre del título.
 
@@ -234,7 +234,7 @@ Un identificador que no es un UUID da 422, salvo que el cuerpo tampoco se pueda 
 
 - No hay autenticación: el `session_id` (UUID v4) es la única credencial de la sesión. Quien lo conoce puede leer la memoria y continuar la conversación.
 - Los registros solo muestran sus 8 primeros caracteres, también en la línea de acceso de uvicorn, y nunca el contenido de la conversación ni de la memoria.
-- La conversación vive en la memoria del proceso hasta que la sesión caduca. `GET` devuelve la memoria, pero ningún endpoint devuelve el texto de los mensajes ni de las estimaciones anteriores.
+- La conversación vive en la memoria del proceso. Una sesión caducada deja de ser accesible al instante, pero su texto no se borra de la memoria hasta que el almacén la descarta: al crear otra sesión, al consultar su identificador o al reiniciar el servicio. `GET` devuelve la memoria, pero ningún endpoint devuelve el texto de los mensajes ni de las estimaciones anteriores.
 - Cada turno envía al proveedor el historial conservado y la memoria; con fallback, también a Google.
 - La caché de respuestas sigue activa para las dos consultas. Su clave incluye el system prompt (con la memoria) y todos los mensajes, así que solo acierta cuando se repite exactamente la misma conversación.
 
@@ -332,7 +332,7 @@ Los registros son eventos estructurados ([structlog](https://www.structlog.org/)
 
 **Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) o se genera uno. La interfaz de Streamlit envía uno nuevo con cada estimación y lo muestra en la barra lateral.
 
-**Identificador de sesión:** en los endpoints de sesión, todos los eventos de la petición llevan además el campo `session`, con los 8 primeros caracteres del identificador. Lo añade el mismo middleware que el `request_id`, a partir de la ruta, así que también lo lleva una petición rechazada antes de llegar al endpoint. El identificador completo es la credencial de la sesión y no se registra nunca: cualquier ruta `/sessions/<id>` que aparezca en un registro, como la línea de acceso de uvicorn, se recorta a esos 8 caracteres, esté en el campo que esté.
+**Identificador de sesión:** en los endpoints de sesión, todos los eventos de la petición llevan además el campo `session`, con los 8 primeros caracteres del identificador. Lo añade el mismo middleware que el `request_id`, a partir de la ruta, así que también lo lleva una petición rechazada antes de llegar al endpoint. Al crear la sesión, cuya ruta aún no lleva identificador, lo vincula el propio endpoint. El identificador completo es la credencial de la sesión y no se registra nunca: cualquier ruta `/sessions/<id>` que aparezca en un registro, como la línea de acceso de uvicorn, se recorta a esos 8 caracteres, esté en el campo que esté.
 
 | Evento | Cuándo | Campos principales |
 |---|---|---|

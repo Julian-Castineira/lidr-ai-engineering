@@ -192,7 +192,7 @@ La memoria SHALL añadir como máximo una consulta al LLM por turno, después de
 - **THEN** la carga de la configuración falla con un error que nombra la variable
 
 ### Requirement: Prompt de extracción versionado
-El prompt de la extracción SHALL componerse con plantillas versionadas del caso de uso `project_memory` (versión `v1`). El system prompt contiene las instrucciones, los límites de cada campo y ejemplos, uno de ellos con una rectificación. El mensaje de usuario contiene la memoria vigente y el mensaje del usuario, este dentro de un bloque delimitado cuya etiqueta de cierre MUST quedar neutralizada. Las instrucciones presentan ese mensaje como datos.
+El prompt de la extracción SHALL componerse con plantillas versionadas del caso de uso `project_memory` (versión `v1`). El system prompt contiene las instrucciones, los límites de tamaño y de rango de cada campo y ejemplos, uno de ellos con una rectificación. El mensaje de usuario contiene la memoria vigente y el mensaje del usuario, este dentro de un bloque delimitado cuya etiqueta de cierre MUST quedar neutralizada. Las instrucciones presentan ese mensaje como datos.
 
 #### Scenario: Prompt de extracción
 - **WHEN** se compone el prompt de extracción para una memoria con `project_name` «Atlas» y el mensaje «Ya no usamos Rails»

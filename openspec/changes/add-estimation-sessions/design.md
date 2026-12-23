@@ -25,7 +25,7 @@ Motivación y alcance: ver `proposal.md`. Requisitos: ver `specs/`.
 | Límites del esquema en Anthropic (documentación oficial, con Context7) | No admite `minLength`, `maxLength`, límites numéricos ni de tamaño de listas (salvo `minItems` 0 o 1), y exige `additionalProperties: false`. Un esquema que los incluya devuelve 400. |
 | Ventana de contexto (páginas oficiales de modelos) | `claude-haiku-5-5`: 1M de tokens de entrada y 128K de salida. `gemini-3.5-flash-lite`: 1.048.576 y 65.536. |
 | Precio del modelo principal (página oficial de precios) | `claude-haiku-5-5` tiene dos tramos: 0,10 y 0,50 USD por millón de tokens de entrada y de salida si el prompt no pasa de 100.000 tokens, y 0,50 y 2,50 para toda la petición si los supera. La tabla de `pricing.py` ya coincide y ya aplica el tramo. |
-| Caracteres por token en este servicio | El prompt `v3` con la transcripción del test `live` mide 7.785 caracteres y la Sesión 4 midió 3.599 tokens de entrada: 2,2 caracteres por token. |
+| Caracteres por token en este servicio | El prompt `v3` con la transcripción del test `live` mide 7.785 caracteres y la Sesión 4 midió 3.599 tokens de entrada: 2,16 caracteres por token. |
 | FastAPI 0.165 y Starlette 1.10 (sonda local) | Una dependencia que lanza 404 gana a la validación del formulario. Un campo de formulario vacío cuenta como ausente. `Form(...)` no recorta espacios ni rechaza campos desconocidos. Un formulario mal formado o con un campo de más de 1 MiB responde 400 antes de resolver las dependencias, y por tanto antes del 404. Un cuerpo con otro tipo de contenido (JSON, texto o ninguno) no da error al leerlo: el framework lo trata como un formulario vacío. Las dependencias declaradas en la ruta se resuelven antes que las de los parámetros del endpoint y que la validación del identificador. |
 | Registro del analizador de formularios (`python-multipart` 0.0.34, lectura del código) | Sus avisos (logger `python_multipart.multipart`) citan la posición y el valor de bytes sueltos del cuerpo: el carácter que no esperaba en un delimitador o en una cabecera. Es contenido de la petición, así que ese logger se limita a ERROR (decisión 17). Sus mensajes DEBUG no se emiten: el logger raíz queda en INFO. |
 
@@ -137,7 +137,7 @@ La consecuencia es que el servicio debe ejecutarse con un solo worker, como hast
 - Contar caracteres es determinista y gratuito. Contar tokens exige un tokenizador por proveedor o una llamada de red. Es el criterio que ya usa `ESTIMATION_MAX_TRANSCRIPTION_CHARS`.
 - El enunciado pide que `to_messages_list()` conserve siempre el system prompt. Aquí no puede descartarlo porque no está en la lista.
 
-**Consecuencia que hay que conocer.** A partir del séptimo turno la transcripción original sale de la ventana. La continuidad la sostienen la memoria y la regla de la `v4` de que cada respuesta es una estimación completa: la última estimación siempre está en la ventana.
+**Consecuencia que hay que conocer.** Al guardar el séptimo turno la transcripción original sale de la ventana: la consulta del octavo ya no la lleva. La continuidad la sostienen la memoria y la regla de la `v4` de que cada respuesta es una estimación completa: la última estimación siempre está en la ventana.
 
 **Alternativas descartadas.**
 
@@ -364,7 +364,7 @@ Reglas de `<conversacion>`:
 
 Peor caso de una consulta de estimación con estos valores: 100.000 caracteres de historial, 60.000 del mensaje y unos 14.500 del system prompt con la memoria llena, 174.600 en total.
 
-- Con la proporción medida (2,2 caracteres por token) son unos 81.000 tokens y 0,008 USD de entrada.
+- Con la proporción medida (2,16 caracteres por token) son unos 81.000 tokens y 0,008 USD de entrada.
 - Sigue en el tramo base mientras el texto no baje de 1,75 caracteres por token.
 - Un test fija que esa suma no supera 180.000 caracteres, para que subir un valor por defecto obligue a revisar la cuenta.
 
@@ -397,7 +397,7 @@ El límite depende de la configuración: quien suba `SESSION_MAX_HISTORY_CHARS` 
 - **[Sin autenticación ni límite de peticiones]** Quien alcance el servicio puede gastar tokens, igual que hoy con `/estimate`, y descartar las sesiones de otros creando más de `SESSION_MAX_SESSIONS` → El servicio es local; el TTL y el máximo de sesiones acotan la memoria. Queda fuera de alcance.
 - **[Identificador como credencial]** Quien lo conozca lee la memoria y continúa la conversación → UUID v4, sin endpoint de listado y abreviado en todos los registros.
 - **[Prompt injection persistente]** Un texto breve y engañoso puede quedar en la memoria y volver al system prompt → Saneado, límites y bloque presentado como datos. El riesgo residual se limita a la propia sesión.
-- **[La transcripción original sale de la ventana]** Un detalle que no esté en la memoria ni en la última estimación se pierde a partir del séptimo turno → Es el comportamiento que pide el enunciado. El resumen acumulativo queda para el directo.
+- **[La transcripción original sale de la ventana]** Un detalle que no esté en la memoria ni en la última estimación se pierde desde la consulta del octavo turno → Es el comportamiento que pide el enunciado. El resumen acumulativo queda para el directo.
 - **[Hechos perdidos si falla la extracción]** El turno siguiente solo lee su propio mensaje, así que esos hechos no se reintentan → Aviso en el registro; la memoria se devuelve en cada respuesta, el mensaje sigue seis turnos en la ventana y el usuario puede repetirlo.
 - **[La extracción interpreta mal un mensaje]** → Delta con bajas explícitas, memoria visible en cada respuesta y prueba `live` con una rectificación.
 - **[Latencia]** La extracción añade entre 1 y 4 s a cada turno sin caché → Se mide en la verificación real; la alternativa en paralelo está descrita en la decisión 10.
