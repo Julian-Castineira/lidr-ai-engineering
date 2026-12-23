@@ -2,10 +2,12 @@
 contenido."""
 
 import json
+import logging
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings, get_settings
 from app.main import app
@@ -181,4 +183,74 @@ def test_unreadable_form_is_rejected_without_logging_any_byte_of_it(
     assert [event for event in events if str(event["logger"]).startswith("python_multipart")] == []
     assert "Ana Pérez" not in output
     assert session_id not in output
+    assert json_debug_app.calls == []
+
+
+class AccessLoggingServer:
+    """Imita al servidor: registra la línea de acceso al empezar la respuesta, como uvicorn.
+
+    uvicorn la escribe dentro de `send`, con el contexto de registro que la aplicación tenga
+    vinculado en ese momento. `TestClient` no la escribe: sin esta envoltura, la línea de acceso
+    de una petición no se puede comprobar de extremo a extremo.
+    """
+
+    def __init__(self, application: ASGIApp) -> None:
+        self._application = application
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._application(scope, receive, send)
+            return
+
+        async def send_logging_access(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                logging.getLogger("uvicorn.access").info(
+                    '%s - "%s %s HTTP/%s" %d',
+                    "127.0.0.1:50000",
+                    scope["method"],
+                    scope["path"],
+                    scope["http_version"],
+                    message["status"],
+                )
+            await send(message)
+
+        await self._application(scope, receive, send_logging_access)
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type"),
+    [
+        pytest.param(
+            "--limite\r\nAna Pérez: esto no es una cabecera\r\n\r\n".encode(),
+            "multipart/form-data; boundary=limite",
+            id="formulario_ilegible",
+        ),
+        pytest.param('{"transcript": "Ana Pérez"}'.encode(), "application/json", id="cuerpo_json"),
+    ],
+)
+def test_access_line_of_a_turn_rejected_before_resolving_the_session_carries_it(
+    json_debug_app: FakeLiteLLM,
+    capsys: pytest.CaptureFixture[str],
+    body: bytes,
+    content_type: str,
+) -> None:
+    # El 400 sale antes de que ninguna dependencia consulte la sesión, y su único registro es
+    # la línea de acceso: debe llevar la sesión abreviada, en el campo y en la ruta.
+    with TestClient(AccessLoggingServer(app)) as client:
+        session_id = client.post("/api/v1/sessions").json()["session_id"]
+        response = client.post(
+            f"/api/v1/sessions/{session_id}/estimate",
+            content=body,
+            headers={"Content-Type": content_type, "X-Request-ID": "e2e-rejected"},
+        )
+
+    assert response.status_code == 400
+    output = capsys.readouterr().err
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    (access,) = [event for event in events if event.get("request_id") == "e2e-rejected"]
+    assert access["logger"] == "uvicorn.access"
+    assert access["session"] == session_id[:8]
+    assert f"/api/v1/sessions/{session_id[:8]}/estimate" in access["event"]
+    assert session_id not in output
+    assert "Ana Pérez" not in output
     assert json_debug_app.calls == []
