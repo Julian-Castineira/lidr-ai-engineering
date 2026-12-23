@@ -228,7 +228,7 @@ El texto de `transcript` más el de los adjuntos de un turno MUST NOT superar `E
 - **THEN** la respuesta es 422 con el tipo `attachments_too_long`
 
 ### Requirement: Plazo de extracción
-La extracción del texto de todos los adjuntos de un turno SHALL completarse en `ATTACHMENTS_TIMEOUT_S` segundos (10 por defecto). Si no, el turno se rechaza con 422 y el tipo `attachment_timeout`, sin consultar al LLM y sin modificar la sesión. El plazo se comprueba entre adjuntos, entre páginas, entre los bloques de un documento Word y también dentro de cada página de un PDF: una sola página no puede agotarlo sin límite.
+La extracción del texto de todos los adjuntos de un turno SHALL completarse en `ATTACHMENTS_TIMEOUT_S` segundos (10 por defecto). Si no, el turno se rechaza con 422 y el tipo `attachment_timeout`, sin consultar al LLM y sin modificar la sesión. El plazo se comprueba entre adjuntos, páginas y bloques, dentro de cada página de un PDF y mientras la biblioteca de extracción trabaja: ni una página ni la preparación de sus fuentes pueden agotarlo sin límite.
 
 #### Scenario: Documento demasiado lento
 - **GIVEN** un plazo de 10 segundos y un PDF cuya segunda página tarda 11 segundos en extraerse, según un reloj controlado
@@ -242,6 +242,11 @@ La extracción del texto de todos los adjuntos de un turno SHALL completarse en 
 
 #### Scenario: Una sola página que no termina
 - **GIVEN** un plazo de 0,5 segundos y un PDF de una página que repite 2.000 veces un formulario interno de 100.000 operaciones de texto
+- **WHEN** se envía en un turno
+- **THEN** la respuesta es 422 con el tipo `attachment_timeout` y llega en menos de 10 segundos
+
+#### Scenario: Trabajo de la biblioteca sin puntos de comprobación
+- **GIVEN** un plazo de 0,5 segundos y un PDF de una página que declara 40 fuentes, todas con una tabla de 60.000 correspondencias de caracteres, que la biblioteca prepara antes de leer el primer operador de la página
 - **WHEN** se envía en un turno
 - **THEN** la respuesta es 422 con el tipo `attachment_timeout` y llega en menos de 10 segundos
 

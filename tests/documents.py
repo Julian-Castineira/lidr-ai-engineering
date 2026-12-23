@@ -76,18 +76,25 @@ def build_pdf(
     compress: bool = False,
     pad_to: int | None = None,
     to_unicode: Mapping[int, str] | None = None,
+    fonts: int = 1,
 ) -> bytes:
     """PDF con una página por flujo de contenido, escrito objeto a objeto.
 
     `form` añade un formulario interno (`/Fm1`) disponible en todas las páginas. `pad_to`
     rellena el fichero con un objeto sin usar hasta ese tamaño exacto, en bytes. `to_unicode`
-    asigna a códigos de un byte de la fuente un carácter Unicode cualquiera, para escribir los
-    que WinAnsiEncoding no tiene (un espacio de anchura cero, por ejemplo).
+    asigna a códigos de la fuente un carácter Unicode cualquiera, para escribir los que
+    WinAnsiEncoding no tiene (un espacio de anchura cero, por ejemplo). `fonts` declara en cada
+    página ese número de fuentes (`/F1`, `/F2`...), todas con la misma definición.
     """
 
     def write(padding: int) -> bytes:
         return _write_pdf(
-            contents, form=form, compress=compress, padding=padding, to_unicode=to_unicode
+            contents,
+            form=form,
+            compress=compress,
+            padding=padding,
+            to_unicode=to_unicode,
+            fonts=fonts,
         )
 
     if pad_to is None:
@@ -105,15 +112,16 @@ def build_pdf(
 
 
 def _to_unicode_cmap(mapping: Mapping[int, str]) -> bytes:
-    """CMap `ToUnicode` mínimo para códigos de un byte."""
+    """CMap `ToUnicode` mínimo, para códigos de un byte o, si alguno no cabe, de dos."""
+    digits = 2 if max(mapping) <= 0xFF else 4
     entries = "\n".join(
-        f"<{code:02X}> <{char.encode('utf-16-be').hex().upper()}>"
+        f"<{code:0{digits}X}> <{char.encode('utf-16-be').hex().upper()}>"
         for code, char in sorted(mapping.items())
     )
     return (
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
         "/CMapName /Prueba def\n/CMapType 2 def\n"
-        "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+        f"1 begincodespacerange\n<{'0' * digits}> <{'F' * digits}>\nendcodespacerange\n"
         f"{len(mapping)} beginbfchar\n{entries}\nendbfchar\n"
         "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend"
     ).encode("ascii")
@@ -126,6 +134,7 @@ def _write_pdf(
     compress: bool,
     padding: int,
     to_unicode: Mapping[int, str] | None,
+    fonts: int,
 ) -> bytes:
     # Objetos: 1 catálogo, 2 páginas, 3 fuente, 4 formulario, 5 relleno, 6 CMap de la fuente y,
     # desde el 7, una página y su flujo por cada contenido.
@@ -151,7 +160,8 @@ def _write_pdf(
     }
     if to_unicode:
         objects[6] = stream(_to_unicode_cmap(to_unicode), deflate=False)
-    resources = b"<< /Font << /F1 3 0 R >>"
+    names = " ".join(f"/F{number} 3 0 R" for number in range(1, fonts + 1))
+    resources = f"<< /Font << {names} >>".encode()
     if form is not None:
         objects[4] = stream(
             form,
@@ -207,6 +217,19 @@ def pdf_repeating_form(invocations: int, operations: int) -> bytes:
     """PDF de una página que invoca `invocations` veces un formulario de `operations`
     operaciones de texto: un fichero de pocos KiB que cuesta el producto de las dos."""
     return build_pdf([b"/Fm1 Do " * invocations], form=text_operations(operations), compress=True)
+
+
+def pdf_with_shared_font_map(fonts: int, entries: int) -> bytes:
+    """PDF de una página que declara `fonts` fuentes, todas con una tabla `ToUnicode` de
+    `entries` correspondencias.
+
+    La biblioteca prepara todas las fuentes de una página antes de leer su primer operador: el
+    trabajo es el producto de las dos cifras, y el fichero solo lleva la tabla una vez. La
+    fuente es simple, de códigos de un byte: la tabla no cambia el texto de la página, solo
+    hay que analizarla.
+    """
+    mapping = {code: chr(0x4E00 + code % 20_000) for code in range(entries)}
+    return build_pdf([page_content("Hola")], compress=True, to_unicode=mapping, fonts=fonts)
 
 
 def pdf_with_form(text: str, invocations: int = 1) -> bytes:

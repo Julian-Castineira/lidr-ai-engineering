@@ -65,7 +65,7 @@
 
 ## 4. `AttachmentExtractor`: límites, presupuesto, plazo y concurrencia
 
-- [ ] 4.1 Escribir `tests/unit/test_attachment_extractor.py`, con ficheros en memoria y un reloj de prueba que avanza una cantidad fija en cada lectura, y verificar que falla:
+- [x] 4.1 Escribir `tests/unit/test_attachment_extractor.py`, con ficheros en memoria y un reloj de prueba que avanza una cantidad fija en cada lectura, y verificar que falla:
   - un PDF y un documento Word, en ese orden: devuelve los dos `ExtractedAttachment` en orden, con el nombre saneado, el tipo, las páginas, el texto normalizado sin escapar y `chars` igual a la longitud del texto escapado;
   - sin ficheros: devuelve una tupla vacía, sin pasar por el limitador y sin emitir eventos;
   - comprobaciones sin leer ningún byte (los ficheros de prueba fallan si se leen) y sin esperar al limitador, con las dos extracciones ocupadas: más ficheros que el máximo (`too_many_attachments`, con el máximo, también cuando es 0) y, por cada fichero en orden, vacío (`attachment_empty`), un byte por encima del máximo (`attachment_too_large`, con el máximo) y extensión no admitida o nombre vacío (`attachment_unsupported_type`);
@@ -74,12 +74,13 @@
   - presupuesto, los cuatro escenarios de «Presupuesto de texto del turno»: 20.000 caracteres de mensaje más 45.000 de adjunto se rechazan con `attachments_too_long` y el máximo; 20.000 más 40.000 se aceptan con el texto completo; dos adjuntos de 35.000 se rechazan en la posición 1; y 20.000 caracteres `<` se rechazan porque escapados ocupan 80.000;
   - plazo, los tres escenarios de «Plazo de extracción»: un PDF cuya segunda página agota el plazo según el reloj de prueba da `attachment_timeout`; dos adjuntos que consumen 6 segundos cada uno, con un plazo de 10, lo dan en la posición 1; y, con el reloj real y un plazo de 0,5 segundos, el PDF de una página que repite 2.000 veces un formulario interno de 100.000 operaciones lo da en menos de 10 segundos;
   - el plazo se comprueba antes y después de cada fichero, no cuenta la espera del limitador, y la señal interna nunca sale del extractor;
+  - vigilante del plazo (añadido tras la revisión de seguridad del grupo 3; el PDF se añade a `tests/documents.py`): con el reloj real y un plazo de 0,5 segundos, el PDF de una página con 40 fuentes que comparten una tabla de 60.000 correspondencias da `attachment_timeout` en menos de 10 segundos; el hilo recupera después su función de perfil anterior, también cuando la extracción termina bien o con otro error; la señal solo se lanza al entrar en una función de las bibliotecas de extracción; y con un reloj de prueba el vigilante no lee ese reloj;
   - el reloj solo se lee dentro del hilo de extracción;
   - concurrencia: con dos extracciones detenidas en su hilo, una tercera espera (`tasks_waiting` 1) mientras el bucle de eventos atiende otras tareas, y empieza cuando termina una de las dos; el hueco se libera también cuando la extracción termina con un error;
   - cada fichero se lee dentro del hilo, en orden y cuando ha terminado el anterior;
   - `session_attachments_extracted` (`capture_logs`) lleva `files`, `types`, `bytes`, `pages`, `chars` y `duration_ms`, sin nombres ni texto, y no se emite si el turno se rechaza;
   - el error lleva el motivo, la posición, el límite superado y, solo en `attachment_unreadable`, el nombre de la clase de la excepción.
-- [ ] 4.2 Implementar `AttachmentFile` y `AttachmentExtractor` en `app/services/attachments.py`, con su limitador de 2 (`MAX_CONCURRENT_EXTRACTIONS`), su reloj inyectable y su construcción a partir de la configuración (decisiones 1, 2, 4, 8, 11 y 17). Verificar que pasan los tests de 4.1, `ruff` y `mypy`.
+- [x] 4.2 Implementar `AttachmentFile` y `AttachmentExtractor` en `app/services/attachments.py`, con su limitador de 2 (`MAX_CONCURRENT_EXTRACTIONS`), su reloj inyectable, su vigilante del plazo (`WATCHDOG_EVENTS`) y su construcción a partir de la configuración (decisiones 1, 2, 4, 8, 11 y 17). Verificar que pasan los tests de 4.1, `ruff` y `mypy`.
 
 ## 5. Plantillas `estimation/v4` con adjuntos
 

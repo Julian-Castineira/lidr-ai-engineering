@@ -234,6 +234,20 @@ def test_big_docx_with_valid_xml_is_a_real_document() -> None:
     assert len(document.paragraphs) > 10_000
 
 
+def test_pdf_declares_many_fonts_sharing_one_character_map() -> None:
+    data = documents.pdf_with_shared_font_map(40, 60_000)
+
+    assert len(data) < 2 * MIB
+    page = PdfReader(io.BytesIO(data), strict=True).pages[0]
+    declared = page["/Resources"]["/Font"]
+    assert len(declared) == 40
+    # Una sola definición, con una sola tabla, para todas.
+    assert len({declared.raw_get(name).idnum for name in declared}) == 1
+    table = declared["/F1"]["/ToUnicode"].get_data()
+    assert table.count(b"\n<") == 60_000 + 1
+    assert b"60000 beginbfchar" in table
+
+
 def test_zlib_is_what_compresses_the_streams() -> None:
     data = documents.build_pdf([b"BT ET"], compress=True)
 

@@ -5,19 +5,40 @@ que el router traduce. El texto de un documento es un dato de un tercero: aquí 
 acota, y quien compone el prompt lo escapa (`app/prompts/loader.py`).
 """
 
+import contextlib
 import io
+import sys
+import time
 import unicodedata
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from types import FrameType
+from typing import BinaryIO, Literal
 
+import anyio
+import anyio.to_thread
 import docx
 import pypdf
+import structlog
 from docx.oxml.ns import qn
 from docx.oxml.xmlchemy import BaseOxmlElement
 
-from app.schemas.session import AttachmentType
+from app.config import Settings
+from app.prompts.loader import escape_attachment_text, sanitize_filename
+from app.schemas.session import AttachmentType, ExtractedAttachment
+
+logger = structlog.get_logger(__name__)
+
+# Turnos cuyos adjuntos se extraen a la vez. Lo fija el peor caso de memoria medido, unos
+# 160 MiB por extracción, no la carga: por eso no es configurable.
+MAX_CONCURRENT_EXTRACTIONS = 2
+
+# Eventos de perfil del hilo de extracción (llamadas y retornos de funciones) entre dos
+# lecturas del reloj del vigilante del plazo: unos pocos milisegundos de trabajo.
+WATCHDOG_EVENTS = 10_000
+# Bibliotecas en cuyas funciones el vigilante puede lanzar la señal del plazo.
+_WATCHED_PACKAGES = ("pypdf", "docx")
 
 # Motivos por los que se rechaza un adjunto: el `type` del error 422 que recibe el cliente.
 RejectionReason = Literal[
@@ -158,8 +179,60 @@ class ExtractedText:
     pages_without_text: int | None = None
 
 
+@dataclass(frozen=True)
+class AttachmentFile:
+    """Un fichero recibido en un turno: lo que el extractor necesita de la subida.
+
+    `size` es el tamaño que anuncia quien lo recibió; `stream` se lee dentro del hilo de
+    extracción, desde el principio.
+    """
+
+    filename: str
+    size: int
+    stream: BinaryIO = field(repr=False)
+
+
 def _no_deadline() -> None:
     """Comprobación del plazo de quien extrae sin plazo."""
+
+
+@contextlib.contextmanager
+def _deadline_watchdog(real_limit: float) -> Iterator[None]:
+    """Vigila el plazo del hilo actual mientras una biblioteca de extracción trabaja.
+
+    Las comprobaciones cooperativas solo existen donde la biblioteca llama a nuestro código, y
+    pypdf prepara todas las fuentes de una página antes de su primer operador: un PDF de 250 KiB
+    ocupó el hilo más de tres minutos con dos comprobaciones. Con `sys.setprofile`, que solo
+    afecta a este hilo, el vigilante cuenta sus llamadas a función y cada `WATCHDOG_EVENTS`
+    compara el tiempo real (`time.monotonic`) con `real_limit`.
+
+    La señal solo se lanza al entrar en una función de las bibliotecas vigiladas: nunca dentro
+    de la maquinaria de Python (importaciones, `logging`), donde podría dejar un candado sin
+    soltar. Al salir se restaura la función de perfil que tuviera el hilo.
+    """
+    every = WATCHDOG_EVENTS
+    countdown = every
+
+    def on_event(frame: FrameType, event: str, _arg: object) -> None:
+        nonlocal countdown
+        countdown -= 1
+        if countdown > 0 or event != "call":
+            return
+        package = str(frame.f_globals.get("__name__", "")).partition(".")[0]
+        if package not in _WATCHED_PACKAGES:
+            return
+        countdown = every
+        if time.monotonic() > real_limit:
+            raise _DeadlineExceeded
+
+    previous = sys.getprofile()
+    sys.setprofile(on_event)
+    try:
+        yield
+    finally:
+        # También tras lanzar la señal: Python retira entonces la función de perfil, sin
+        # devolver la anterior.
+        sys.setprofile(previous)
 
 
 def type_from_extension(filename: str) -> AttachmentType | None:
@@ -417,3 +490,172 @@ def _paragraph_text(paragraph: BaseOxmlElement) -> str:
 
     walk(paragraph)
     return "".join(parts)
+
+
+class AttachmentExtractor:
+    """Valida y extrae los adjuntos de un turno, en un hilo y con un máximo de turnos a la vez.
+
+    Un turno devuelve el primer rechazo, en este orden: número de ficheros; por cada fichero,
+    vacío, tamaño y extensión, sin leer ningún byte ni esperar turno; y ya en el hilo, la firma
+    de todos y la extracción de cada uno, con el presupuesto de texto y el plazo.
+
+    El plazo es de todo el turno y empieza cuando el hilo empieza a trabajar: no cuenta la
+    espera de un hueco. Lo miden el reloj inyectado, en las comprobaciones cooperativas, y el
+    reloj real, en el vigilante; en producción son el mismo.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_files: int,
+        max_file_bytes: int,
+        max_pages: int,
+        max_uncompressed_bytes: int,
+        max_chars: int,
+        timeout_s: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_files = max_files
+        self.max_file_bytes = max_file_bytes
+        self.max_pages = max_pages
+        self.max_uncompressed_bytes = max_uncompressed_bytes
+        self.max_chars = max_chars
+        self.timeout_s = timeout_s
+        self._clock = clock
+        # Propio: no comparte capacidad con el limitador por defecto de anyio, que usan las
+        # dependencias síncronas, y libera el hueco cuando el hilo termina de verdad.
+        self.limiter = anyio.CapacityLimiter(MAX_CONCURRENT_EXTRACTIONS)
+
+    @classmethod
+    def from_settings(
+        cls, settings: Settings, *, clock: Callable[[], float] = time.monotonic
+    ) -> "AttachmentExtractor":
+        """Extractor con los límites de la configuración. El presupuesto de texto es el del
+        mensaje del turno, que comparte con sus adjuntos."""
+        return cls(
+            max_files=settings.attachments_max_files,
+            max_file_bytes=settings.attachments_max_file_bytes,
+            max_pages=settings.attachments_max_pages,
+            max_uncompressed_bytes=settings.attachments_max_uncompressed_bytes,
+            max_chars=settings.estimation_max_transcription_chars,
+            timeout_s=settings.attachments_timeout_s,
+            clock=clock,
+        )
+
+    async def extract(
+        self, files: Sequence[AttachmentFile], *, transcript_chars: int
+    ) -> tuple[ExtractedAttachment, ...]:
+        """Adjuntos del turno, extraídos y en su orden, o `AttachmentError` con el primer rechazo.
+
+        `transcript_chars` es lo que ocupa el mensaje del usuario, que comparte presupuesto con
+        el texto de los adjuntos. Un turno sin ficheros no espera ni registra nada.
+        """
+        if not files:
+            return ()
+        self._check_before_reading(files)
+        extracted, size, duration_ms = await anyio.to_thread.run_sync(
+            self._extract_all, tuple(files), transcript_chars, limiter=self.limiter
+        )
+        logger.info(
+            "session_attachments_extracted",
+            files=len(extracted),
+            types=[attachment.type for attachment in extracted],
+            bytes=size,
+            pages=sum(attachment.pages or 0 for attachment in extracted),
+            chars=sum(attachment.chars for attachment in extracted),
+            duration_ms=duration_ms,
+        )
+        return extracted
+
+    def _check_before_reading(self, files: Sequence[AttachmentFile]) -> None:
+        """Lo que se sabe de un fichero sin leerlo: cuántos hay, cuánto ocupa y cómo se llama."""
+        if len(files) > self.max_files:
+            raise AttachmentError("too_many_attachments", limit=self.max_files)
+        for index, file in enumerate(files):
+            if file.size <= 0:
+                raise AttachmentError("attachment_empty", index=index)
+            if file.size > self.max_file_bytes:
+                raise AttachmentError(
+                    "attachment_too_large", index=index, limit=self.max_file_bytes
+                )
+            if type_from_extension(file.filename) is None:
+                raise AttachmentError("attachment_unsupported_type", index=index)
+
+    def _extract_all(
+        self, files: tuple[AttachmentFile, ...], transcript_chars: int
+    ) -> tuple[tuple[ExtractedAttachment, ...], int, float]:
+        """Trabajo del hilo: adjuntos extraídos, bytes leídos y milisegundos empleados."""
+        started = self._clock()
+        limit = started + self.timeout_s
+        real_limit = time.monotonic() + self.timeout_s
+
+        def check_deadline() -> None:
+            if self._clock() > limit:
+                raise _DeadlineExceeded
+
+        # La firma de todos antes de extraer ninguno: un fichero que no es lo que dice su
+        # nombre se rechaza sin haber pagado la extracción de los anteriores.
+        kinds: list[AttachmentType] = []
+        for index, file in enumerate(files):
+            file.stream.seek(0)
+            kind = detect_type(file.filename, file.stream.read(SIGNATURE_WINDOW_BYTES))
+            if kind is None:
+                raise AttachmentError("attachment_unsupported_type", index=index)
+            kinds.append(kind)
+
+        extracted: list[ExtractedAttachment] = []
+        size = 0
+        used = transcript_chars
+        for index, (file, kind) in enumerate(zip(files, kinds, strict=True)):
+            try:
+                check_deadline()
+                file.stream.seek(0)
+                # Un byte más que el máximo: basta para saber que la subida anunció de menos.
+                data = file.stream.read(self.max_file_bytes + 1)
+                if len(data) > self.max_file_bytes:
+                    raise AttachmentError("attachment_too_large", limit=self.max_file_bytes)
+                size += len(data)
+                with _deadline_watchdog(real_limit):
+                    text = self._extract_one(kind, data, check_deadline)
+                # Los bytes del fichero se sueltan antes de leer el siguiente.
+                del data
+                chars = len(escape_attachment_text(text.text))
+                used += chars
+                if used > self.max_chars:
+                    raise AttachmentError("attachments_too_long", limit=self.max_chars)
+                check_deadline()
+            except _DeadlineExceeded:
+                # `from None`: la señal no sale del módulo ni como causa del rechazo.
+                raise AttachmentError(
+                    "attachment_timeout", index=index, limit=self.timeout_s
+                ) from None
+            except AttachmentError as exc:
+                raise exc.at(index) from None
+            extracted.append(
+                ExtractedAttachment(
+                    filename=sanitize_filename(file.filename),
+                    type=kind,
+                    pages=text.pages,
+                    pages_without_text=text.pages_without_text,
+                    text=text.text,
+                    chars=chars,
+                )
+            )
+        duration_ms = round((self._clock() - started) * 1000, 1)
+        return tuple(extracted), size, duration_ms
+
+    def _extract_one(
+        self, kind: AttachmentType, data: bytes, check_deadline: Callable[[], None]
+    ) -> ExtractedText:
+        if kind == "pdf":
+            return extract_pdf(
+                data,
+                max_pages=self.max_pages,
+                max_uncompressed_bytes=self.max_uncompressed_bytes,
+                check_deadline=check_deadline,
+            )
+        return extract_docx(
+            data,
+            max_uncompressed_bytes=self.max_uncompressed_bytes,
+            check_deadline=check_deadline,
+        )
