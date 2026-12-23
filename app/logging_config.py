@@ -5,8 +5,9 @@ LiteLLM, httpx…) salen por el mismo handler: una línea JSON por evento en tes
 production, o consola legible en development (`LOG_FORMAT` lo fuerza). El contexto por
 petición (`request_id` y, en las sesiones, `session`) se añade con `structlog.contextvars`.
 Nunca se registra contenido: los campos con nombre sensible se sustituyen por `[REDACTED]`
-como segunda barrera, y el identificador de una sesión solo aparece abreviado, también en la
-URL que registra el servidor HTTP.
+como segunda barrera, el identificador de una sesión solo aparece abreviado, también en la
+URL que registra el servidor HTTP, y las bibliotecas que citan lo que analizan (el formulario
+de un turno, un PDF adjunto) no escriben sus avisos.
 """
 
 import logging
@@ -37,6 +38,11 @@ UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 # El analizador de formularios cita en sus avisos bytes del cuerpo recibido (`got 65 at index
 # 2`). No aportan nada que no diga ya el 400 de la respuesta, así que solo pasan sus errores.
 FORM_PARSER_LOGGER = "python_multipart"
+# La biblioteca de extracción de PDF cita en sus avisos y en sus errores valores del documento
+# que analiza (nombres de objetos, cadenas, metadatos). No pasa ninguno: lo que hace falta para
+# operar lo dice el evento session_attachments_rejected, con la clase del error.
+PDF_LIBRARY_LOGGER = "pypdf"
+_ABOVE_CRITICAL = logging.CRITICAL + 1
 SENSITIVE_KEYS = frozenset(
     {
         "api_key",
@@ -50,6 +56,8 @@ SENSITIVE_KEYS = frozenset(
         "history",
         "project_metadata",
         "session_id",
+        "attachments",
+        "filename",
     }
 )
 REDACTED = "[REDACTED]"
@@ -187,6 +195,7 @@ def configure_logging(settings: Settings, *, stream: IO[str] | None = None) -> N
     for name in SDK_LOGGERS:
         logging.getLogger(name).setLevel(max(logging.WARNING, level))
     logging.getLogger(FORM_PARSER_LOGGER).setLevel(logging.ERROR)
+    logging.getLogger(PDF_LIBRARY_LOGGER).setLevel(_ABOVE_CRITICAL)
     # Uvicorn instala sus propios handlers: que pase por el de la raíz para tener un formato.
     for name in UVICORN_LOGGERS:
         uvicorn_logger = logging.getLogger(name)

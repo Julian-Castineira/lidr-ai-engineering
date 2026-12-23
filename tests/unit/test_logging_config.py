@@ -128,6 +128,8 @@ def test_configuring_twice_does_not_duplicate_output() -> None:
         "history",
         "project_metadata",
         "session_id",
+        "attachments",
+        "filename",
     ],
 )
 def test_sensitive_fields_are_redacted(key: str) -> None:
@@ -290,6 +292,20 @@ def test_form_parser_warnings_are_not_logged() -> None:
     parser_logger.error("No boundary given")
 
     assert [line["event"] for line in json_lines(stream)] == ["No boundary given"]
+
+
+@pytest.mark.parametrize("name", ["pypdf", "pypdf._reader", "pypdf.generic._data_structures"])
+def test_pdf_library_records_are_not_logged(name: str) -> None:
+    stream = configured(APP_ENV="production", LOG_LEVEL="DEBUG")
+    library_logger = logging.getLogger(name)
+
+    # Los avisos y los errores de pypdf citan valores del documento que analiza; lo que hace
+    # falta para operar ya lo dice el evento session_attachments_rejected.
+    library_logger.warning("Ignoring wrong pointing object %d %d (offset %d)", 4, 0, 1789)
+    library_logger.error("Ana Pérez: invalid object")
+    library_logger.critical("Ana Pérez: cannot continue")
+
+    assert stream.getvalue() == ""
 
 
 SESSION_HEX = SESSION_ID.replace("-", "")

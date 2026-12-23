@@ -14,6 +14,7 @@ from app.config import Settings, get_settings
 from app.main import app
 from app.routers.estimations import get_llm_gateway
 from app.services.llm_gateway import LLMGateway
+from tests import documents
 from tests.conftest import FAKE_KEY, FakeLiteLLM, make_model_response
 
 ESTIMATION_PARAMS = {
@@ -161,6 +162,72 @@ def test_session_logs_carry_an_abbreviated_session_and_no_content(
         UNKNOWN_SESSION,
     ):
         assert secret not in output
+
+
+ATTACHMENT_NAME = "ana-perez-contrato.pdf"
+ATTACHMENT_TEXT = "Contrato de Ana Pérez: integración con el ERP Hermes."
+
+
+def turn_with_attachment(client: TestClient, session_id: str, pdf: bytes, request_id: str) -> int:
+    form = {"transcript": "Estima el proyecto del documento adjunto.", **ESTIMATION_PARAMS}
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/estimate",
+        files=[
+            *((name, (None, value)) for name, value in form.items()),
+            ("attachments", (ATTACHMENT_NAME, pdf, "application/pdf")),
+        ],
+        headers={"X-Request-ID": request_id},
+    )
+    return response.status_code
+
+
+def test_turn_with_an_attachment_logs_its_counts_and_neither_its_name_nor_its_text(
+    json_debug_app: FakeLiteLLM, capsys: pytest.CaptureFixture[str]
+) -> None:
+    json_debug_app.script[PRIMARY] = [
+        make_model_response(ESTIMATION),
+        make_model_response(MEMORY_UPDATE),
+    ]
+    pdf = documents.text_pdf(ATTACHMENT_TEXT)
+
+    with TestClient(app) as client:
+        session_id = client.post("/api/v1/sessions").json()["session_id"]
+        status = turn_with_attachment(client, session_id, pdf, "e2e-adjunto")
+
+    assert status == 200
+    # El texto del adjunto ha llegado al modelo: el registro es lo único que no lo lleva.
+    assert "Ana Pérez" in json_debug_app.calls[0]["messages"][-1]["content"]
+    output = capsys.readouterr().err
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    (extracted,) = [event for event in events if event["event"] == "session_attachments_extracted"]
+    assert (extracted["request_id"], extracted["session"]) == ("e2e-adjunto", session_id[:8])
+    assert (extracted["files"], extracted["types"], extracted["pages"]) == (1, ["pdf"], 1)
+    assert (extracted["bytes"], extracted["chars"]) == (len(pdf), len(ATTACHMENT_TEXT))
+    assert isinstance(extracted["duration_ms"], int | float)
+    assert "session_attachments_rejected" not in [event["event"] for event in events]
+    for secret in ("ana-perez-contrato", "Ana Pérez", "ERP Hermes"):
+        assert secret not in output
+
+
+def test_rejected_attachment_logs_its_reason_and_nothing_from_the_pdf_library(
+    json_debug_app: FakeLiteLLM, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with TestClient(app) as client:
+        session_id = client.post("/api/v1/sessions").json()["session_id"]
+        status = turn_with_attachment(client, session_id, documents.damaged_pdf(), "e2e-rechazo")
+
+    assert status == 422
+    output = capsys.readouterr().err
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    (rejected,) = [event for event in events if event["event"] == "session_attachments_rejected"]
+    assert (rejected["level"], rejected["session"]) == ("warning", session_id[:8])
+    assert (rejected["reason"], rejected["index"]) == ("attachment_unreadable", 0)
+    # La clase del error de la biblioteca, nunca su mensaje.
+    assert str(rejected["error"]).isidentifier()
+    assert "session_attachments_extracted" not in [event["event"] for event in events]
+    assert [event for event in events if str(event.get("logger", "")).startswith("pypdf")] == []
+    assert "ana-perez-contrato" not in output
+    assert json_debug_app.calls == []
 
 
 def test_unreadable_form_is_rejected_without_logging_any_byte_of_it(

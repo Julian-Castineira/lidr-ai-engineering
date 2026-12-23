@@ -438,7 +438,7 @@ Usa `127.0.0.1` y no `localhost` en `CACHE_URL`: en Windows `localhost` prueba p
 
 Los registros son eventos estructurados ([structlog](https://www.structlog.org/)) con un nombre (`event`), un nivel, una marca de tiempo ISO 8601 en UTC y sus campos.
 - **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
-- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones. Los del analizador de formularios (`python_multipart`) solo pasan desde ERROR: sus avisos citan bytes del cuerpo recibido.
+- **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones. Los del analizador de formularios (`python_multipart`) solo pasan desde ERROR: sus avisos citan bytes del cuerpo recibido. Los de `pypdf` no pasan nunca, tampoco sus errores: todos citan valores del documento que analiza, y lo que hace falta para operar lo dice `session_attachments_rejected`.
 
 **Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) y no repite un identificador con forma de UUID de su propia URL; si no, se genera uno. La interfaz de Streamlit envía uno nuevo con cada estimación y lo muestra en la barra lateral.
 
@@ -456,6 +456,8 @@ Los registros son eventos estructurados ([structlog](https://www.structlog.org/)
 | `session_created` | Sesión creada | `session`, `active_sessions` |
 | `session_memory_extracted` | Extracción de la memoria obtenida y válida | métricas de esa consulta (`provider`, `model`, tokens, `latency_ms`, `cost_usd`, `cache_hit`) y `prompt_version` |
 | `session_memory_extraction_failed` (WARNING) | La extracción falla; el turno continúa | `reason` (`provider_error`, `truncated` o `invalid_output`) y `error_type` o las métricas |
+| `session_attachments_extracted` | Texto de los adjuntos de un turno extraído | `files`, `types`, `bytes`, `pages`, `chars` y `duration_ms` (la extracción en su hilo, sin la espera por un hueco) |
+| `session_attachments_rejected` (WARNING) | Un adjunto invalida el turno (422) | `reason` (el tipo del error), `index` (posición del fichero, o nulo si el rechazo no es de un fichero concreto) y, en `attachment_unreadable`, `error` (la clase del error de la biblioteca, nunca su mensaje) |
 | `session_turn_completed` | Turno guardado en la sesión | `turn`, `history_turns`, `history_chars`, `memory_updated`, `changed_fields` (nombres de los campos, nunca sus valores) |
 
 Ejemplo: seguir una petición de principio a fin.
@@ -468,7 +470,7 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/estimate -H "X-Request-ID: demo-1" 
 jq -c 'select(.request_id == "demo-1") | {event, provider, model, latency_ms, cost_usd, cache_hit}' app.log
 ```
 
-**Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas, la memoria del proyecto ni claves. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `transcript`, `prompt`, `system`, `estimation`, `history`, `project_metadata` o `session_id` se sustituye por `[REDACTED]`.
+**Privacidad:** los eventos nunca incluyen transcripciones, mensajes, prompts, respuestas, la memoria del proyecto, el nombre ni el texto de los ficheros adjuntos, ni claves. De un adjunto solo se registran recuentos: el nombre de un fichero puede ser un dato personal. Un turno sin adjuntos no emite ninguno de los dos eventos de adjuntos. Como segunda barrera, cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `transcript`, `prompt`, `system`, `estimation`, `history`, `project_metadata`, `session_id`, `attachments` o `filename` se sustituye por `[REDACTED]`.
 
 ### Interfaz de estimación (Streamlit)
 

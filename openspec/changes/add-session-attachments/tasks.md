@@ -148,11 +148,11 @@
 
 ## 7. Registro sin nombres ni contenido
 
-- [ ] 7.1 Escribir los tests y verificar que fallan:
+- [x] 7.1 Escribir los tests y verificar que fallan:
   - `tests/unit/test_logging_config.py`: un evento con un campo `attachments` o `filename` sale con `[REDACTED]`; tras `configure_logging`, también con `LOG_LEVEL` DEBUG, un aviso, un error o un mensaje crítico emitido en el logger `pypdf` o en uno de sus hijos no llega a la salida;
   - `tests/unit/test_logging_end_to_end.py`, con el registro en DEBUG y en formato JSON: un turno completado con `ana-perez-contrato.pdf`, cuyo texto contiene «Ana Pérez», no deja ninguno de los dos en la salida; un turno rechazado por un PDF dañado no deja el nombre ni ninguna línea de la biblioteca de extracción; y la salida lleva `session_attachments_extracted` y `session_attachments_rejected` con sus recuentos.
-- [ ] 7.2 Añadir `attachments` y `filename` a `SENSITIVE_KEYS` y fijar el logger `pypdf` por encima de CRITICAL en `configure_logging` (decisión 17). Verificar que pasan los tests de 7.1 y el resto de los dos ficheros.
-- [ ] 7.3 Actualizar en el README la sección «Registros y trazabilidad» con los dos eventos, sus campos, los dos nombres de campo redactados y el silencio del logger de `pypdf`. Verificar que lo descrito coincide con los tests de 7.1.
+- [x] 7.2 Añadir `attachments` y `filename` a `SENSITIVE_KEYS` y fijar el logger `pypdf` por encima de CRITICAL en `configure_logging` (decisión 17). Verificar que pasan los tests de 7.1 y el resto de los dos ficheros.
+- [x] 7.3 Actualizar en el README la sección «Registros y trazabilidad» con los dos eventos, sus campos, los dos nombres de campo redactados y el silencio del logger de `pypdf`. Verificar que lo descrito coincide con los tests de 7.1.
 
 ## 8. Memoria del proyecto con adjuntos (separable: decisión 16)
 
