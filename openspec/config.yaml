@@ -7,7 +7,7 @@ context: |
   siempre la versión acumulada; el profesor evalúa cada sesión por separado.
   Arquitectura y estructura: una sola estructura evolutiva de la aplicación. Paquete app/ en
   la raíz: app/main.py (FastAPI: lifespan que valida la configuración y crea la pasarela
-  de LLM, /health y routers bajo /api/v1), app/config.py (Pydantic Settings),
+  de LLM y el almacén de sesiones, /health y routers bajo /api/v1), app/config.py (Pydantic Settings),
   app/routers/ con endpoints finos, app/schemas/ con los contratos HTTP, app/context/ con el
   conocimiento precargado (CAG; punto de sustitución por RAG), app/prompts/ con plantillas
   Jinja2 versionadas (<caso>/vN/system.j2, user.j2, examples.j2; loader.py con lista blanca de
@@ -60,7 +60,7 @@ context: |
   más) a toda la petición si el prompt supera 100.000 tokens: todo presupuesto de contexto
   (transcripción, historial, memoria, adjuntos) debe dejar el peor caso por debajo.
   Modelo, parámetros y precios en configuración (variables LLM_*), nunca en el código de
-  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*).
+  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*, SESSION_*).
   Nunca se registran transcripciones, mensajes de sesión, la memoria del proyecto ni salidas
   del modelo. El SDK 2.x usa la API
   2026-10-21, que elimina temperature/top_p/top_k en todos los modelos; solo las llamadas
