@@ -98,7 +98,7 @@ Un acierto de caché no emite eventos de llamada.
 - **THEN** no se registra ningún evento `llm_call_*` y sí `llm_cache_hit`
 
 ### Requirement: Datos sensibles fuera de los registros
-Los eventos MUST NOT contener el texto de transcripciones, mensajes, prompts ni respuestas, ni los valores de la memoria del proyecto, ni API keys. Como segunda barrera, el sistema SHALL sustituir por `[REDACTED]` el valor de cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `transcript`, `prompt`, `system`, `estimation`, `history`, `project_metadata` o `session_id`.
+Los eventos MUST NOT contener el texto de transcripciones, mensajes, prompts ni respuestas, ni el nombre ni el texto de los ficheros adjuntos, ni los valores de la memoria del proyecto, ni API keys. Como segunda barrera, el sistema SHALL sustituir por `[REDACTED]` el valor de cualquier campo llamado `api_key`, `messages`, `content`, `transcription`, `transcript`, `prompt`, `system`, `estimation`, `history`, `project_metadata`, `session_id`, `attachments` o `filename`.
 
 #### Scenario: Estimación completa sin contenido
 - **GIVEN** una transcripción que contiene «Ana Pérez» y una API key de prueba
@@ -122,6 +122,20 @@ Los eventos MUST NOT contener el texto de transcripciones, mensajes, prompts ni 
 - **GIVEN** un turno con la cabecera `multipart/form-data` y un cuerpo mal formado que contiene «Ana Pérez»
 - **WHEN** el servidor lo rechaza con 400, con el registro en DEBUG y formato JSON
 - **THEN** ninguna línea de la salida contiene «Ana Pérez» ni un aviso del analizador de formularios
+
+#### Scenario: Turno con adjunto sin contenido
+- **GIVEN** un PDF llamado `ana-perez-contrato.pdf` cuyo texto contiene «Ana Pérez»
+- **WHEN** se completa un turno de una sesión con ese adjunto, con el registro en DEBUG y formato JSON
+- **THEN** ninguna línea de la salida contiene `ana-perez-contrato` ni «Ana Pérez»
+
+#### Scenario: Adjunto rechazado sin contenido
+- **GIVEN** un fichero llamado `ana-perez-contrato.pdf` con la firma de un PDF seguida de bytes que no forman un PDF válido
+- **WHEN** el servicio rechaza el turno con 422, con el registro en DEBUG y formato JSON
+- **THEN** ninguna línea de la salida contiene `ana-perez-contrato` ni un aviso de la biblioteca de extracción de PDF
+
+#### Scenario: Campos de adjuntos redactados
+- **WHEN** un evento se emite con un campo `attachments` o `filename`
+- **THEN** la salida muestra `[REDACTED]` en ese campo y no su valor
 
 ### Requirement: Identificador de petición en el formulario
 La interfaz de formulario SHALL generar un `request_id` válido por cada envío, enviarlo en la cabecera `X-Request-ID` de la petición al servicio y mostrarlo junto a las métricas, de modo que todos los eventos que el servicio registra para esa estimación lleven ese mismo identificador.

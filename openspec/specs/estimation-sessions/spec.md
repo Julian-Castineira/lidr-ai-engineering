@@ -32,7 +32,7 @@ El servicio SHALL exponer `GET /api/v1/sessions/{session_id}`, que responde 200 
 - **THEN** la respuesta es 422
 
 ### Requirement: Sesión inexistente o caducada
-Toda petición sobre una sesión que no existe o que ha caducado SHALL responder 404 con el cuerpo `{"detail": {"error_type": "session_not_found", "message"}}`, idéntico en los dos casos, sin consultar al LLM. El 404 tiene prioridad sobre la validación de los campos del formulario; solo se le adelanta el 400 de un formulario que el servidor no puede leer.
+Toda petición sobre una sesión que no existe o que ha caducado SHALL responder 404 con el cuerpo `{"detail": {"error_type": "session_not_found", "message"}}`, idéntico en los dos casos, sin consultar al LLM. El 404 tiene prioridad sobre la validación de los campos del formulario y de los adjuntos, que no se analizan; solo se le adelantan el 413 de un cuerpo demasiado grande y el 400 de un formulario que el servidor no puede leer.
 
 #### Scenario: Estado de una sesión inexistente
 - **WHEN** se consulta el estado con un UUID que no corresponde a ninguna sesión
@@ -50,6 +50,10 @@ Toda petición sobre una sesión que no existe o que ha caducado SHALL responder
 - **GIVEN** una sesión caducada y un UUID que nunca ha existido
 - **WHEN** se consulta el estado de cada una
 - **THEN** las dos respuestas tienen el mismo código y el mismo cuerpo
+
+#### Scenario: Sesión inexistente con un adjunto no válido
+- **WHEN** se envía a un UUID desconocido un turno con un fichero llamado `notas.txt` en `attachments`, o con un fichero en el campo `transcript`
+- **THEN** la respuesta es 404, no 422
 
 ### Requirement: Caducidad y máximo de sesiones
 Una sesión SHALL caducar a los `SESSION_TTL_S` segundos (3.600 por defecto) de su última actividad. Crearla, consultar su estado y enviarle un turno cuentan como actividad. El servicio SHALL conservar como máximo `SESSION_MAX_SESSIONS` sesiones (100 por defecto): al crear una más, descarta la de actividad más antigua.
@@ -74,7 +78,7 @@ Una sesión SHALL caducar a los `SESSION_TTL_S` segundos (3.600 por defecto) de 
 - **THEN** la carga de la configuración falla con un error que nombra la variable
 
 ### Requirement: Turno de estimación en una sesión
-El servicio SHALL exponer `POST /api/v1/sessions/{session_id}/estimate`, que acepta un formulario `multipart/form-data` con `transcript`, `project_type`, `detail_level` y `output_format`. Compone el prompt con la versión de plantillas de las sesiones y la memoria vigente, consulta al LLM con el historial de la sesión seguido del mensaje nuevo y responde 200 con la estimación.
+El servicio SHALL exponer `POST /api/v1/sessions/{session_id}/estimate`, que acepta un formulario `multipart/form-data` con `transcript`, `project_type`, `detail_level`, `output_format` y, de forma opcional, ficheros en `attachments`. Compone el prompt con la versión de plantillas de las sesiones y la memoria vigente, consulta al LLM con el historial de la sesión seguido del mensaje nuevo, que incluye el texto de los adjuntos, y responde 200 con la estimación.
 
 #### Scenario: Primer turno
 - **GIVEN** una sesión recién creada y un LLM que responde con una estimación en Markdown
@@ -92,6 +96,12 @@ El servicio SHALL exponer `POST /api/v1/sessions/{session_id}/estimate`, que ace
 - **GIVEN** una sesión con un turno completado con `output_format` `line_items`
 - **WHEN** se envía otro turno con `output_format` `narrative`
 - **THEN** el system prompt de ese turno exige el formato narrativo
+
+#### Scenario: Turno con un adjunto
+- **GIVEN** una sesión recién creada y un LLM que responde con una estimación en Markdown
+- **WHEN** se envía un turno con una transcripción válida, los tres parámetros y un PDF en `attachments`
+- **THEN** la respuesta es 200 y `turn` es 1
+- **AND** la consulta de estimación lleva un system prompt y un único mensaje de usuario con el texto del PDF y la transcripción
 
 ### Requirement: Contrato de la respuesta de un turno
 La respuesta 200 de un turno SHALL contener los campos de la respuesta de `POST /api/v1/estimate` (`estimation`, `model`, `provider`, `fallback_used`, `cache_hit`, `prompt_version`, `usage`, `finish_reason`, `latency_ms`, `cost_usd` y `created_at`), referidos a la consulta de estimación, más `session_id`, `turn` (número del turno, desde 1), `project_metadata` (la memoria tras el turno) y `memory_updated` (si la memoria ha cambiado en este turno).
@@ -112,7 +122,7 @@ La respuesta 200 de un turno SHALL contener los campos de la respuesta de `POST 
 - **THEN** la respuesta es 200 con `provider` `gemini` y `fallback_used` verdadero
 
 ### Requirement: Validación del turno
-El servicio MUST rechazar con 422, sin consultar al LLM y sin modificar la sesión, un formulario al que le falte un campo, con un valor de parámetro fuera de su lista o con un `transcript` fuera de límites. Sin contar los espacios de los extremos, `transcript` necesita al menos 50 caracteres en el primer turno y al menos 1 en los siguientes, y en ningún turno puede superar `ESTIMATION_MAX_TRANSCRIPTION_CHARS`.
+El servicio MUST rechazar con 422, sin consultar al LLM y sin modificar la sesión, un formulario al que le falte un campo obligatorio, con un valor de parámetro fuera de su lista o con un `transcript` fuera de límites. Sin contar los espacios de los extremos, `transcript` necesita al menos 50 caracteres en el primer turno, salvo que lleve adjuntos, y al menos 1 en cualquier otro caso, y en ningún turno puede superar `ESTIMATION_MAX_TRANSCRIPTION_CHARS`.
 
 #### Scenario: Primer mensaje demasiado corto
 - **GIVEN** una sesión sin turnos completados
@@ -143,8 +153,23 @@ El servicio MUST rechazar con 422, sin consultar al LLM y sin modificar la sesi�
 - **WHEN** se rechaza un turno por la longitud de `transcript`
 - **THEN** el cuerpo del 422 no contiene el texto enviado
 
+#### Scenario: Primer mensaje corto con un adjunto
+- **GIVEN** una sesión sin turnos completados
+- **WHEN** se envía el `transcript` «Estima este proyecto» con un PDF válido en `attachments`
+- **THEN** la respuesta es 200
+
+#### Scenario: Mensaje vacío con un adjunto
+- **GIVEN** una sesión sin turnos completados
+- **WHEN** se envía un `transcript` vacío con un PDF válido en `attachments`
+- **THEN** la respuesta es 422, nombra `transcript` y no se realiza ninguna llamada al LLM
+
+#### Scenario: Primer mensaje corto con el campo de adjuntos vacío
+- **GIVEN** una sesión sin turnos completados
+- **WHEN** se envía un `transcript` de 49 caracteres y el campo `attachments` con un valor de texto vacío
+- **THEN** la respuesta es 422 y nombra `transcript` y el mínimo de 50 caracteres
+
 ### Requirement: Formulario ilegible o campo demasiado grande
-Un turno cuyo cuerpo no se puede leer como formulario, o que lleva un campo de más de 1 MiB (el máximo por campo del servidor HTTP), SHALL responder 400 antes de cualquier otra comprobación, incluida la de existencia de la sesión, sin consultar al LLM y sin modificar ninguna sesión. El cuerpo del 400 MUST NOT contener el texto enviado.
+Un turno cuyo cuerpo no se puede leer como formulario, o que lleva un campo de texto de más de 1 MiB (el máximo por campo del servidor HTTP, que no se aplica a los ficheros), SHALL responder 400 antes de cualquier otra comprobación salvo la del tamaño máximo del cuerpo, incluida la de existencia de la sesión, sin consultar al LLM y sin modificar ninguna sesión. El cuerpo del 400 MUST NOT contener el texto enviado.
 
 #### Scenario: Campo de más de 1 MiB
 - **GIVEN** una sesión con un turno completado
@@ -169,6 +194,10 @@ Un turno cuyo cuerpo no se puede leer como formulario, o que lleva un campo de m
 #### Scenario: Cuerpo que no es un formulario antes que cualquier otra comprobación
 - **WHEN** se envía un turno con un cuerpo JSON a un UUID desconocido o a un identificador mal formado
 - **THEN** la respuesta es 400, no 404 ni 422
+
+#### Scenario: Cuerpo que no es un formulario y no declara su tamaño
+- **WHEN** se envía un cuerpo JSON de más de 32 MiB sin cabecera `Content-Length`
+- **THEN** la respuesta es 400, no 413
 
 ### Requirement: Ventana deslizante del historial
 El historial de una sesión SHALL conservar como máximo los `SESSION_MAX_TURNS` turnos completados más recientes (6 por defecto), cada uno con su mensaje de usuario y su estimación. Cada consulta de estimación lleva el system prompt, esos turnos en orden y el mensaje nuevo, de modo que nunca lleva más de `SESSION_MAX_TURNS` turnos anteriores. El system prompt no forma parte del historial: se genera en cada turno y la ventana no puede descartarlo.
@@ -247,7 +276,7 @@ El servicio MUST NOT procesar dos turnos de la misma sesión a la vez. Mientras 
 - **THEN** se procesa sin esperar al primero
 
 ### Requirement: Versión del prompt de las sesiones
-Los turnos SHALL componer el prompt con la versión `SESSION_PROMPT_VERSION` (`v4` por defecto), sin posibilidad de elegirla por petición. El servicio MUST negarse a arrancar si esa versión no existe o si sus plantillas no incluyen la memoria del proyecto, con un error que nombre `SESSION_PROMPT_VERSION`.
+Los turnos SHALL componer el prompt con la versión `SESSION_PROMPT_VERSION` (`v4` por defecto), sin posibilidad de elegirla por petición. El servicio MUST negarse a arrancar si esa versión no existe, si sus plantillas no incluyen la memoria del proyecto o si, con los adjuntos activados (`ATTACHMENTS_MAX_FILES` mayor que 0), su mensaje de usuario no incluye los adjuntos, con un error que nombre `SESSION_PROMPT_VERSION`.
 
 #### Scenario: Versión por defecto
 - **GIVEN** `SESSION_PROMPT_VERSION` sin definir
@@ -268,6 +297,16 @@ Los turnos SHALL componer el prompt con la versión `SESSION_PROMPT_VERSION` (`v
 - **WHEN** se envía un turno con `?prompt_version=v3`
 - **THEN** el prompt se compone con la versión de las sesiones y la respuesta tiene `prompt_version` `v4`
 
+#### Scenario: Versión sin adjuntos con los adjuntos activados
+- **GIVEN** `SESSION_PROMPT_VERSION` con una versión cuyas plantillas incluyen la memoria y cuyo mensaje de usuario no incluye los adjuntos, y `ATTACHMENTS_MAX_FILES` 3
+- **WHEN** se arranca el servicio
+- **THEN** el arranque falla con un error que nombra `SESSION_PROMPT_VERSION` y `ATTACHMENTS_MAX_FILES`
+
+#### Scenario: Versión sin adjuntos con los adjuntos desactivados
+- **GIVEN** esa misma versión en `SESSION_PROMPT_VERSION` y `ATTACHMENTS_MAX_FILES` 0
+- **WHEN** se arranca el servicio
+- **THEN** el servicio arranca
+
 ### Requirement: Registro de las sesiones sin contenido
 El servicio SHALL registrar `session_created` al crear una sesión y `session_turn_completed` al guardar un turno, con el número de turno, los turnos que conserva el historial, si la memoria ha cambiado y los nombres de los campos que han cambiado. Cada turno registra además el mismo evento de estimación que `POST /api/v1/estimate`. Los eventos MUST NOT contener mensajes, estimaciones ni valores de la memoria.
 
@@ -286,9 +325,10 @@ El servicio SHALL registrar `session_created` al crear una sesión y `session_tu
 - **THEN** se emite `session_created` con el número de sesiones activas
 
 ### Requirement: Documentación de los endpoints de sesión
-El esquema OpenAPI SHALL incluir los tres endpoints de sesión con sus modelos de respuesta, los campos del formulario del turno con los valores admitidos de cada parámetro y las respuestas 400, 404 y 409.
+El esquema OpenAPI SHALL incluir los tres endpoints de sesión con sus modelos de respuesta, los campos del formulario del turno, con los valores admitidos de cada parámetro y `attachments` como lista opcional de ficheros, y las respuestas 400, 404, 409 y 413.
 
 #### Scenario: Consulta de la documentación
 - **WHEN** se consulta `/openapi.json`
 - **THEN** incluye `POST /api/v1/sessions`, `GET /api/v1/sessions/{session_id}` y `POST /api/v1/sessions/{session_id}/estimate`
-- **AND** el turno documenta un cuerpo `multipart/form-data` con `transcript`, `project_type`, `detail_level` y `output_format`, y las respuestas 400, 404 y 409
+- **AND** el turno documenta un cuerpo `multipart/form-data` con `transcript`, `project_type`, `detail_level`, `output_format` y `attachments`, este como lista de ficheros no obligatoria, y las respuestas 400, 404, 409 y 413
+- **AND** el modelo de respuesta del turno incluye `attachments`
