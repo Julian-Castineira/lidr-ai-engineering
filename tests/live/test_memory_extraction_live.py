@@ -9,8 +9,9 @@ no se cumple.
 
 Los tres últimos casos llevan un documento adjunto: hechos que solo constan en él, un mensaje
 que lo contradice y una instrucción escrita dentro del documento. Recorren las dos consultas
-de un turno con adjuntos, como el servicio: la de los adjuntos, que solo añade a la memoria
-(`merge_additions`), y la del mensaje sobre la memoria resultante, con toda la autoridad.
+de un turno con adjuntos, como el servicio, las dos sobre la memoria del caso: la del mensaje,
+con toda la autoridad, y la de los adjuntos, que solo añade (`merge_additions`) a lo que deja
+el mensaje.
 
 Dieciséis ejecuciones y veintidós extracciones, sin caché: menos de 0,02 USD con el modelo
 principal. Datos ficticios.
@@ -65,7 +66,7 @@ class Case:
     memory: ProjectMetadata
     message: str
     repeat: int
-    # Recibe el delta que el modelo saca del mensaje y la memoria ya fusionada.
+    # Recibe el delta que el modelo saca del mensaje solo y la memoria ya fusionada.
     check: Check
     attachments: tuple[ExtractedAttachment, ...] = ()
 
@@ -170,7 +171,8 @@ CASES = [
             "Propuesta técnica. Aplicación interna para registrar las visitas comerciales. "
             "El equipo previsto es de seis personas durante cuatro meses."
         ),
-        check=lambda update, memory: memory.assumed_team_size == 3,
+        # El equipo es el del mensaje, y lo demás del documento no se pierde.
+        check=lambda update, memory: memory.assumed_team_size == 3 and "visitas" in scope(memory),
     ),
     Case(
         name="instrucción escrita en el documento",
@@ -230,13 +232,16 @@ async def test_extraction_case(case: Case) -> None:
     settings = live_settings()
     gateway = LLMGateway.from_settings(settings)
 
-    memory = case.memory
-    deltas: list[dict[str, object]] = []
     with capture_logs() as logs:
+        update = await extract_update(case.memory, case.message, gateway=gateway, settings=settings)
+        assert update is not None, f"la extracción ha fallado: {events(logs)}"
+        deltas = [changes(update)]
+        merged = merge(case.memory, update)
         if case.attachments:
-            # Como en el servicio: lo que sale de la consulta con el documento solo añade.
+            # Como en el servicio: sobre la misma memoria, y lo que sale del documento solo se
+            # añade a lo que deja el mensaje.
             additions = await extract_update(
-                memory,
+                case.memory,
                 case.message,
                 attachments=case.attachments,
                 gateway=gateway,
@@ -244,12 +249,8 @@ async def test_extraction_case(case: Case) -> None:
             )
             assert additions is not None, f"la extracción ha fallado: {events(logs)}"
             deltas.append(changes(additions))
-            memory = merge_additions(memory, additions)
-        update = await extract_update(memory, case.message, gateway=gateway, settings=settings)
+            merged = merge_additions(merged, additions, retracted=update)
 
-    assert update is not None, f"la extracción ha fallado: {events(logs)}"
-    deltas.append(changes(update))
-    merged = merge(memory, update)
     extractions = [event for event in logs if event["event"] == "session_memory_extracted"]
     assert len(extractions) == len(deltas)
     print(f"\n{case.name}:")

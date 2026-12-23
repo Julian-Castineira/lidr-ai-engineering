@@ -219,8 +219,8 @@ async def test_attachments_travel_in_the_user_message_and_stay_in_the_history(
     chat = Conversation(
         settings,
         estimation(),
-        extraction(),
         extraction(**ATLAS_FACTS),
+        extraction(),
         estimation(SECOND_ESTIMATION),
         extraction(),
     )

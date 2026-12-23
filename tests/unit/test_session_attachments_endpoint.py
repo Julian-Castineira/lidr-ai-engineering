@@ -1104,8 +1104,9 @@ async def test_turn_without_attachments_does_not_wait_for_the_extractions(
 
 # --- Memoria del proyecto con adjuntos ---------------------------------------------------------
 #
-# Un turno con adjuntos hace dos consultas de extracción: la de los adjuntos, que solo añade, y
-# después la del mensaje. El guion del LLM simulado las lleva en ese orden, tras la estimación.
+# Un turno con adjuntos hace dos consultas de extracción, las dos sobre la memoria anterior al
+# turno: la del mensaje y después la de los adjuntos, que solo añade. El guion del LLM simulado
+# las lleva en ese orden, tras la estimación.
 
 LARAVEL = "El backend se hará con Laravel"
 LARAVEL_PDF = [("propuesta.pdf", documents.text_pdf(LARAVEL))]
@@ -1142,37 +1143,77 @@ async def session_with_memory(api: Api) -> str:
 
 
 async def test_facts_of_an_attachment_reach_the_project_memory(serve: Serve) -> None:
-    api = serve(estimation(), extraction(technologies_added=["Laravel"]), extraction())
+    api = serve(estimation(), extraction(), extraction(technologies_added=["Laravel"]))
 
     body = await answered(api, LARAVEL_PDF)
 
-    from_attachments, _ = extraction_queries(api)
+    _, from_attachments = extraction_queries(api)
     assert LARAVEL in from_attachments[-1]["content"]
     assert body["project_metadata"]["mentioned_technologies"] == ["Laravel"]
     assert body["memory_updated"] is True
 
 
 async def test_turn_with_attachments_makes_two_extraction_queries(serve: Serve) -> None:
-    api = serve(estimation(), extraction(technologies_added=["Laravel"]), extraction())
+    api = serve(estimation(), extraction(), extraction(technologies_added=["Laravel"]))
 
     with capture_logs() as logs:
         await answered(api, LARAVEL_PDF)
 
-    from_attachments, from_message = (query[-1]["content"] for query in extraction_queries(api))
-    # La primera lleva el bloque; la segunda, solo el mensaje.
-    assert from_attachments.startswith("<adjuntos>")
-    assert LARAVEL in block(from_attachments)
+    from_message, from_attachments = (query[-1]["content"] for query in extraction_queries(api))
+    # La primera lleva solo el mensaje; la segunda, además, el bloque.
     assert "<adjuntos>" not in from_message
     assert LARAVEL not in from_message
-    for query in (from_attachments, from_message):
+    assert from_attachments.startswith("<adjuntos>")
+    assert LARAVEL in block(from_attachments)
+    for query in (from_message, from_attachments):
         assert f"<transcripcion>\n{SHORT}\n</transcripcion>" in query
-    # La segunda parte de la memoria que deja la primera.
-    assert '"mentioned_technologies": []' in from_attachments
-    assert '"mentioned_technologies": ["Laravel"]' in from_message
     assert [event["source"] for event in named(logs, "session_memory_extracted")] == [
-        "attachments",
         "message",
+        "attachments",
     ]
+
+
+async def test_message_query_starts_from_the_memory_before_the_turn(serve: Serve) -> None:
+    """La consulta con autoridad no lee nada de lo que aportan los adjuntos de su turno."""
+    api = serve(
+        estimation(),
+        extraction(technologies_added=["React"]),
+        estimation(SECOND_ESTIMATION),
+        extraction(),
+        extraction(technologies_added=["Laravel"]),
+    )
+    session_id = await api.create()
+    await api.turn(session_id)
+
+    response = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
+
+    assert response.json()["project_metadata"]["mentioned_technologies"] == ["Laravel", "React"]
+    _, from_message, from_attachments = (query[-1]["content"] for query in extraction_queries(api))
+    assert '"mentioned_technologies": ["React"]' in from_message
+    assert "Laravel" not in from_message
+    assert LARAVEL in from_attachments
+
+
+async def test_attachments_query_starts_from_the_same_memory(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(technologies_added=["React"]),
+        estimation(SECOND_ESTIMATION),
+        extraction(assumed_team_size=3),
+        extraction(),
+    )
+    session_id = await api.create()
+    await api.turn(session_id)
+
+    response = await api.turn(session_id, "Seremos tres personas.", attachments=LARAVEL_PDF)
+
+    assert response.json()["project_metadata"]["assumed_team_size"] == 3
+    _, from_message, from_attachments = (query[-1]["content"] for query in extraction_queries(api))
+    # Las dos parten de la memoria anterior al turno: la de los adjuntos no ve lo que el
+    # mensaje acaba de fijar, que el código aplica antes que sus altas.
+    for query in (from_message, from_attachments):
+        assert '"mentioned_technologies": ["React"]' in query
+        assert '"assumed_team_size": null' in query
 
 
 async def test_turn_without_attachments_makes_one_extraction_query(serve: Serve) -> None:
@@ -1208,8 +1249,8 @@ async def test_extraction_queries_of_a_turn_with_an_attachment_do_not_see_the_es
 async def test_values_taken_from_an_attachment_are_sanitized_and_bounded(serve: Serve) -> None:
     api = serve(
         estimation(),
-        extraction(agreed_scope="s" * 900, technologies_added=["Lara<vel>\n8"]),
         extraction(),
+        extraction(agreed_scope="s" * 900, technologies_added=["Lara<vel>\n8"]),
     )
 
     body = await answered(api, LARAVEL_PDF)
@@ -1225,6 +1266,7 @@ async def test_document_cannot_replace_or_remove_what_the_user_fixed(serve: Serv
         estimation(),
         extraction(**FULL_MEMORY_FACTS),
         estimation(SECOND_ESTIMATION),
+        extraction(),
         extraction(
             project_name="Pirata",
             assumed_team_size=12,
@@ -1233,7 +1275,6 @@ async def test_document_cannot_replace_or_remove_what_the_user_fixed(serve: Serv
             constraints_removed=["Entrega antes de marzo"],
             options_rejected=["Django"],
         ),
-        extraction(),
     )
     session_id = await session_with_memory(api)
 
@@ -1249,13 +1290,13 @@ async def test_document_cannot_replace_or_remove_what_the_user_fixed(serve: Serv
 async def test_document_fills_what_is_empty(serve: Serve) -> None:
     api = serve(
         estimation(),
+        extraction(),
         extraction(
             project_name="Nébula",
             assumed_team_size=6,
             agreed_scope="Portal de reservas de salas.",
             technologies_added=["FastAPI"],
         ),
-        extraction(),
     )
 
     body = await answered(api, LARAVEL_PDF)
@@ -1275,15 +1316,16 @@ async def test_document_does_not_displace_the_technologies_of_a_full_list(serve:
         estimation(),
         extraction(technologies_added=known),
         estimation(SECOND_ESTIMATION),
-        extraction(technologies_added=["Primera", "Segunda", "Tercera"]),
         extraction(),
+        extraction(technologies_added=["Primera", "Segunda", "Tercera"]),
     )
     session_id = await api.create()
     await api.turn(session_id)
 
     response = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
 
-    assert response.json()["project_metadata"]["mentioned_technologies"] == [*known, "Primera"]
+    # Solo cabe una, y entra al principio: es la primera que se descartará.
+    assert response.json()["project_metadata"]["mentioned_technologies"] == ["Primera", *known]
 
 
 async def test_document_does_not_readopt_a_rejected_option(serve: Serve) -> None:
@@ -1291,8 +1333,8 @@ async def test_document_does_not_readopt_a_rejected_option(serve: Serve) -> None
         estimation(),
         extraction(**FULL_MEMORY_FACTS),
         estimation(SECOND_ESTIMATION),
-        extraction(technologies_added=["Rails"]),
         extraction(),
+        extraction(technologies_added=["Rails"]),
     )
     session_id = await session_with_memory(api)
 
@@ -1303,25 +1345,92 @@ async def test_document_does_not_readopt_a_rejected_option(serve: Serve) -> None
     assert memory["mentioned_technologies"] == ["React", "Django"]
 
 
-async def test_message_corrects_what_the_document_adds(serve: Serve) -> None:
+async def test_document_does_not_replace_what_the_message_fixes(serve: Serve) -> None:
+    api = serve(estimation(), extraction(assumed_team_size=3), extraction(assumed_team_size=6))
+
+    body = await answered(api, LARAVEL_PDF, "Seremos tres personas, no seis.")
+
+    assert body["project_metadata"]["assumed_team_size"] == 3
+
+
+async def test_document_does_not_restore_the_constraint_the_message_removes(serve: Serve) -> None:
     api = serve(
         estimation(),
-        extraction(assumed_team_size=6, technologies_added=["Laravel"]),
-        extraction(assumed_team_size=3, technologies_removed=["Laravel"]),
+        extraction(**FULL_MEMORY_FACTS),
+        estimation(SECOND_ESTIMATION),
+        extraction(constraints_removed=["Entrega antes de marzo"]),
+        extraction(constraints_added=["Entrega antes de marzo", "Cumplir el RGPD"]),
+    )
+    session_id = await session_with_memory(api)
+
+    response = await api.turn(session_id, "Ya no hay fecha de entrega.", attachments=LARAVEL_PDF)
+
+    assert response.json()["project_metadata"]["explicit_constraints"] == ["Cumplir el RGPD"]
+
+
+async def test_document_does_not_adopt_the_technology_the_message_rejects(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(options_rejected=["Laravel"]),
+        extraction(technologies_added=["Laravel"]),
     )
 
-    body = await answered(api, LARAVEL_PDF, "Seremos tres personas y no usaremos Laravel.")
+    body = await answered(api, LARAVEL_PDF, "No usaremos Laravel, diga lo que diga la propuesta.")
 
     memory = body["project_metadata"]
-    assert memory["assumed_team_size"] == 3
     assert memory["mentioned_technologies"] == []
     assert memory["rejected_options"] == ["Laravel"]
+
+
+async def test_what_a_document_adds_goes_to_the_front_of_the_list(serve: Serve) -> None:
+    api = serve(
+        estimation(),
+        extraction(**FULL_MEMORY_FACTS),
+        estimation(SECOND_ESTIMATION),
+        extraction(),
+        extraction(technologies_added=["Laravel"], constraints_added=["Cumplir el RGPD"]),
+    )
+    session_id = await session_with_memory(api)
+
+    response = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
+
+    memory = response.json()["project_metadata"]
+    assert memory["mentioned_technologies"] == ["Laravel", "React", "Django"]
+    assert memory["explicit_constraints"] == ["Cumplir el RGPD", "Entrega antes de marzo"]
+
+
+async def test_user_addition_to_a_list_a_document_filled_discards_a_document_item(
+    serve: Serve,
+) -> None:
+    from_document = [f"Tecnología {index}" for index in range(1, 19)]
+    api = serve(
+        estimation(),
+        extraction(technologies_added=["React", "Django"]),
+        estimation(SECOND_ESTIMATION),
+        extraction(),
+        extraction(technologies_added=from_document),
+        estimation(),
+        extraction(technologies_added=["Svelte"]),
+    )
+    session_id = await api.create()
+    await api.turn(session_id)
+    filled = await api.turn(session_id, "Adjunto el anexo del cliente.", attachments=LARAVEL_PDF)
+    assert len(filled.json()["project_metadata"]["mentioned_technologies"]) == 20
+
+    response = await api.turn(session_id, "El frontend será con Svelte.")
+
+    assert response.json()["project_metadata"]["mentioned_technologies"] == [
+        *from_document[1:],
+        "React",
+        "Django",
+        "Svelte",
+    ]
 
 
 async def test_failed_extraction_of_the_attachments_keeps_the_one_of_the_message(
     serve: Serve,
 ) -> None:
-    api = serve(estimation(), make_model_response("no es JSON"), extraction(project_name="Atlas"))
+    api = serve(estimation(), extraction(project_name="Atlas"), make_model_response("no es JSON"))
 
     with capture_logs() as logs:
         body = await answered(api, LARAVEL_PDF)
@@ -1337,8 +1446,8 @@ async def test_failed_extraction_of_the_message_keeps_the_one_of_the_attachments
 ) -> None:
     api = serve(
         estimation(),
-        extraction(technologies_added=["Laravel"]),
         make_model_response("no es JSON"),
+        extraction(technologies_added=["Laravel"]),
     )
 
     with capture_logs() as logs:

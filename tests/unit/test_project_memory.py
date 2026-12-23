@@ -813,7 +813,7 @@ def test_each_scalar_is_filled_on_its_own(field: str) -> None:
     assert getattr(merged, field) == getattr(update, field)
 
 
-def test_additions_append_technologies_and_constraints_without_duplicates() -> None:
+def test_additions_enter_at_the_front_of_each_list_without_duplicates() -> None:
     update = make_update(
         technologies_added=["react", "PostgreSQL", "postgresql"],
         constraints_added=["ENTREGA ANTES DE MARZO", "Presupuesto máximo de 60.000 euros"],
@@ -821,10 +821,11 @@ def test_additions_append_technologies_and_constraints_without_duplicates() -> N
 
     merged = merge_additions(ATLAS, update)
 
-    assert merged.mentioned_technologies == ["React", "Django", "PostgreSQL"]
+    # Al principio, que es por donde descarta una lista llena: antes que lo del usuario.
+    assert merged.mentioned_technologies == ["PostgreSQL", "React", "Django"]
     assert merged.explicit_constraints == [
-        "Entrega antes de marzo",
         "Presupuesto máximo de 60.000 euros",
+        "Entrega antes de marzo",
     ]
 
 
@@ -844,7 +845,7 @@ def test_additions_do_not_readopt_a_rejected_option() -> None:
     merged = merge_additions(ATLAS, update)
 
     assert merged.rejected_options == ["Rails"]
-    assert merged.mentioned_technologies == ["React", "Django", "PostgreSQL"]
+    assert merged.mentioned_technologies == ["PostgreSQL", "React", "Django"]
 
 
 def test_additions_to_a_full_list_displace_nothing() -> None:
@@ -868,8 +869,66 @@ def test_additions_only_take_the_free_slots_in_order() -> None:
 
     merged = merge_additions(current, update)
 
-    assert merged.mentioned_technologies == [*technologies, "Primera"]
-    assert merged.explicit_constraints == [*constraints, "Uno", "Dos"]
+    assert merged.mentioned_technologies == ["Primera", *technologies]
+    assert merged.explicit_constraints == ["Uno", "Dos", *constraints]
+
+
+def test_later_additions_also_enter_before_what_the_user_fixed() -> None:
+    first = merge_additions(ATLAS, make_update(technologies_added=["PostgreSQL"]))
+
+    second = merge_additions(first, make_update(technologies_added=["Redis", "Celery"]))
+
+    assert second.mentioned_technologies == ["Redis", "Celery", "PostgreSQL", "React", "Django"]
+
+
+def test_user_addition_to_a_list_filled_by_a_document_discards_a_document_item() -> None:
+    from_document = numbered("Tecnología", MAX_TECHNOLOGIES - 2)
+    constraints = numbered("Restricción", MAX_CONSTRAINTS - 1)
+    filled = merge_additions(
+        ATLAS, make_update(technologies_added=from_document, constraints_added=constraints)
+    )
+    assert len(filled.mentioned_technologies) == MAX_TECHNOLOGIES
+    assert len(filled.explicit_constraints) == MAX_CONSTRAINTS
+
+    # Lo que añade después el usuario, con toda la autoridad.
+    merged = merge(
+        filled, make_update(technologies_added=["Svelte"], constraints_added=["Sin app móvil"])
+    )
+
+    assert merged.mentioned_technologies == [*from_document[1:], "React", "Django", "Svelte"]
+    assert merged.explicit_constraints == [
+        *constraints[1:],
+        "Entrega antes de marzo",
+        "Sin app móvil",
+    ]
+
+
+def test_additions_do_not_restore_what_the_message_has_just_retracted() -> None:
+    # La memoria ya sin lo que el mensaje de este turno retira, y el delta de ese mensaje.
+    current = ProjectMetadata(project_name="Atlas", mentioned_technologies=["React"])
+    retracted = make_update(
+        constraints_removed=["Entrega antes de marzo"],
+        technologies_removed=["Django"],
+        options_rejected=["Laravel"],
+    )
+    update = make_update(
+        technologies_added=["django", "LARAVEL", "PostgreSQL"],
+        constraints_added=["ENTREGA ANTES DE MARZO", "Cumplir el RGPD"],
+    )
+
+    merged = merge_additions(current, update, retracted=retracted)
+
+    assert merged.mentioned_technologies == ["PostgreSQL", "React"]
+    assert merged.explicit_constraints == ["Cumplir el RGPD"]
+
+
+def test_without_a_retraction_the_same_additions_enter() -> None:
+    current = ProjectMetadata(project_name="Atlas", mentioned_technologies=["React"])
+    update = make_update(constraints_added=["Entrega antes de marzo"])
+
+    merged = merge_additions(current, update)
+
+    assert merged.explicit_constraints == ["Entrega antes de marzo"]
 
 
 def test_additions_are_sanitized_and_bounded_like_any_other_value() -> None:

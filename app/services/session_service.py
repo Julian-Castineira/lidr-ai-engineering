@@ -109,23 +109,27 @@ async def _updated_memory(
     settings: Settings,
     loader: PromptLoader | None,
 ) -> ProjectMetadata:
-    """Memoria tras el turno: los hechos de sus adjuntos y de su mensaje y, si falta, el nombre
+    """Memoria tras el turno: los hechos de su mensaje y de sus adjuntos y, si falta, el nombre
     del título.
 
-    Con adjuntos hay dos extracciones, una detrás de otra. La primera lee los documentos y
-    su resultado solo se añade a la memoria: un documento puede venir de un tercero y no debe
-    poder retirar ni sustituir lo que fijó el usuario, obedezca o no el modelo a lo que diga.
-    La segunda lee solo el mensaje, sobre la memoria que deja la primera, y se aplica sin
-    limitaciones: el usuario tiene la última palabra, también sobre lo que acaba de añadir
-    su documento. Si una falla, se aplica la otra.
+    Con adjuntos hay dos extracciones, una detrás de otra y las dos sobre la memoria anterior
+    al turno. La primera lee solo el mensaje y se aplica sin limitaciones: es la única con
+    autoridad para retirar o sustituir, y no recibe nada que proceda de los documentos de
+    este turno. La segunda lee los documentos y su resultado solo se añade, después, a la
+    memoria que deja el mensaje: un documento puede venir de un tercero y no debe poder
+    retirar ni sustituir lo que fijó el usuario, ni reponer lo que acaba de retirar, obedezca
+    o no el modelo a lo que diga. Si una falla, se aplica la otra.
 
     Ninguna recibe el mensaje renderizado ni la estimación, de la que solo se usa el título,
     después de aplicar lo que diga el usuario.
     """
-    memory = current
+    update = await extract_update(
+        current, turn.transcript, gateway=gateway, settings=settings, loader=loader
+    )
+    memory = current if update is None else merge(current, update)
     if turn.attachments:
         additions = await extract_update(
-            memory,
+            current,
             turn.transcript,
             attachments=turn.attachments,
             gateway=gateway,
@@ -133,10 +137,5 @@ async def _updated_memory(
             loader=loader,
         )
         if additions is not None:
-            memory = merge_additions(memory, additions)
-    update = await extract_update(
-        memory, turn.transcript, gateway=gateway, settings=settings, loader=loader
-    )
-    if update is not None:
-        memory = merge(memory, update)
+            memory = merge_additions(memory, additions, retracted=update)
     return with_title_name(memory, estimation)

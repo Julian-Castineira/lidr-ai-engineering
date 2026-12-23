@@ -34,7 +34,7 @@ Cuando el turno lleva adjuntos, el mensaje de usuario del prompt de extracción 
 - **THEN** el system prompt y el mensaje de usuario suman menos de 180.000 caracteres
 
 ### Requirement: Los documentos solo añaden a la memoria
-Lo que la extracción obtiene de los adjuntos SHALL aplicarse solo como alta: rellena `project_name`, `assumed_team_size` y `agreed_scope` si están vacíos y añade tecnologías y restricciones mientras su lista tenga hueco. MUST NOT sustituir un valor existente, retirar ni descartar nada, readoptar una opción descartada ni desplazar un elemento. Lo garantiza el código, no el prompt. El mensaje del usuario se aplica después, sin esas limitaciones.
+Lo que la extracción obtiene de los adjuntos SHALL aplicarse solo como alta, después de aplicar el mensaje del usuario: rellena `project_name`, `assumed_team_size` y `agreed_scope` si siguen vacíos y añade tecnologías y restricciones mientras su lista tenga hueco. MUST NOT sustituir un valor existente, retirar ni descartar nada, readoptar una opción descartada, reponer lo que el mensaje de ese turno retira ni desplazar un elemento. Lo garantiza el código, no el prompt.
 
 #### Scenario: Documento que intenta sustituir y retirar
 - **GIVEN** una memoria con el nombre «Atlas», un equipo de 4, las tecnologías React y Django y la restricción «Entrega antes de marzo»
@@ -57,19 +57,20 @@ Lo que la extracción obtiene de los adjuntos SHALL aplicarse solo como alta: re
 - **WHEN** se completa un turno con un adjunto
 - **THEN** Rails sigue en `rejected_options` y no figura en `mentioned_technologies`
 
-#### Scenario: El mensaje corrige lo que añade el documento
-- **GIVEN** una sesión nueva, una extracción de los adjuntos que devuelve un equipo de 6 y una extracción del mensaje que devuelve un equipo de 3
+#### Scenario: El documento no sustituye lo que fija el mensaje
+- **GIVEN** una sesión nueva, una extracción del mensaje que devuelve un equipo de 3 y una extracción de los adjuntos que devuelve un equipo de 6
 - **WHEN** se completa el turno
 - **THEN** `assumed_team_size` es 3
 
-#### Scenario: Dos consultas de extracción con adjuntos
+#### Scenario: El documento no repone la restricción que el mensaje retira
+- **GIVEN** una memoria con la restricción «Entrega antes de marzo», una extracción del mensaje que la retira y una extracción de los adjuntos que la devuelve como añadida
 - **WHEN** se completa un turno con un adjunto
-- **THEN** hay dos consultas de extracción: la primera lleva el bloque `<adjuntos>` y la segunda no
-- **AND** la memoria vigente de la segunda incluye lo que ha añadido la primera
+- **THEN** `explicit_constraints` no contiene «Entrega antes de marzo»
 
-#### Scenario: Una consulta de extracción sin adjuntos
-- **WHEN** se completa un turno sin adjuntos
-- **THEN** hay una sola consulta de extracción, sin el bloque `<adjuntos>`
+#### Scenario: El documento no adopta la tecnología que el mensaje descarta
+- **GIVEN** una sesión nueva, una extracción del mensaje que descarta Laravel y una extracción de los adjuntos que devuelve Laravel como tecnología
+- **WHEN** se completa un turno con un adjunto
+- **THEN** Laravel está en `rejected_options` y no figura en `mentioned_technologies`
 
 #### Scenario: Falla la extracción de los adjuntos
 - **GIVEN** un turno con un adjunto cuya extracción de los adjuntos falla y cuya extracción del mensaje devuelve el nombre «Atlas»
@@ -81,10 +82,45 @@ Lo que la extracción obtiene de los adjuntos SHALL aplicarse solo como alta: re
 - **WHEN** se completa el turno
 - **THEN** la respuesta es 200 y la memoria tiene Laravel en `mentioned_technologies`
 
+### Requirement: La extracción del mensaje no lee lo que aportan los adjuntos del turno
+La consulta de extracción del mensaje, cuyo resultado se aplica sin limitaciones, MUST NOT recibir nada que proceda de los adjuntos de ese turno: ni su texto ni una memoria que ya incluya lo que aportan. En un turno con adjuntos, las dos consultas SHALL partir de la memoria anterior al turno: primero la del mensaje y después la de los adjuntos. El código aplica antes el resultado del mensaje y después, como alta, el de los adjuntos.
+
+#### Scenario: Dos consultas de extracción con adjuntos
+- **WHEN** se completa un turno con un adjunto
+- **THEN** hay dos consultas de extracción: la primera no lleva el bloque `<adjuntos>` y la segunda sí
+
+#### Scenario: La consulta del mensaje parte de la memoria anterior al turno
+- **GIVEN** una memoria con la tecnología React y una extracción de los adjuntos que devuelve la tecnología Laravel
+- **WHEN** se completa un turno con un adjunto
+- **THEN** la memoria vigente de la consulta del mensaje contiene React y no contiene Laravel
+
+#### Scenario: La consulta de los adjuntos parte de la misma memoria
+- **GIVEN** una memoria con la tecnología React y sin equipo, y una extracción del mensaje que devuelve un equipo de 3
+- **WHEN** se completa un turno con un adjunto
+- **THEN** la memoria vigente de la consulta de los adjuntos contiene React y no tiene equipo
+- **AND** la memoria del turno tiene un equipo de 3
+
+#### Scenario: Una consulta de extracción sin adjuntos
+- **WHEN** se completa un turno sin adjuntos
+- **THEN** hay una sola consulta de extracción, sin el bloque `<adjuntos>`
+
+### Requirement: Lo que añade un documento es lo primero que se descarta
+Las tecnologías y las restricciones que añade un documento SHALL ocupar el principio de su lista, que es por donde una lista llena descarta sus elementos. Cuando el usuario añade un elemento a una lista llena, MUST descartarse un elemento añadido por un documento antes que uno fijado por el usuario.
+
+#### Scenario: Elementos de un documento al principio de la lista
+- **GIVEN** una memoria con las tecnologías React y Django y una extracción de los adjuntos que devuelve la tecnología Laravel
+- **WHEN** se completa un turno con un adjunto
+- **THEN** `mentioned_technologies` es Laravel, React y Django, en ese orden
+
+#### Scenario: El usuario añade a una lista que llenó un documento
+- **GIVEN** una memoria con las tecnologías React y Django, fijadas por el usuario, y otras 18 que añadió un documento
+- **WHEN** se completa un turno sin adjuntos cuyo mensaje añade la tecnología Svelte
+- **THEN** la memoria conserva React y Django, contiene Svelte y ha descartado una de las que añadió el documento
+
 ## MODIFIED Requirements
 
 ### Requirement: Actualización tras cada turno
-Tras cada turno con estimación, el sistema SHALL actualizar la memoria con los hechos del mensaje de ese turno y con los que constan en sus adjuntos. Los obtiene con consultas al LLM de salida estructurada, que reciben la memoria vigente y ese texto, nunca la estimación: una para los adjuntos, si los hay, y otra después para el mensaje solo. La respuesta del turno devuelve la memoria ya actualizada, y el turno siguiente compone su system prompt con ella.
+Tras cada turno con estimación, el sistema SHALL actualizar la memoria con los hechos del mensaje de ese turno y con los que constan en sus adjuntos. Los obtiene con consultas al LLM de salida estructurada, que reciben la memoria vigente y ese texto, nunca la estimación: una para el mensaje solo y, si hay adjuntos, otra después para los adjuntos. La respuesta del turno devuelve la memoria ya actualizada, y el turno siguiente compone su system prompt con ella.
 
 #### Scenario: Hechos del primer turno
 - **GIVEN** una sesión nueva y una extracción que devuelve el nombre «Atlas», un equipo de 3 personas y las tecnologías React y Django
@@ -159,4 +195,4 @@ El sistema SHALL registrar cada extracción correcta con un evento `session_memo
 
 #### Scenario: Origen de cada extracción
 - **WHEN** se completa un turno con un adjunto
-- **THEN** se emiten dos `session_memory_extracted`, el primero con `source` `attachments` y el segundo con `source` `message`
+- **THEN** se emiten dos `session_memory_extracted`, el primero con `source` `message` y el segundo con `source` `attachments`

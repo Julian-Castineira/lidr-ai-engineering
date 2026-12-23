@@ -6,10 +6,11 @@ puede probar sin red y dos proveedores que clasifican distinto un mismo mensaje 
 Rails» como tecnología retirada o como opción rechazada) dejan la misma memoria.
 
 Los hechos proceden de los mensajes del usuario y de los documentos que adjunta, con distinta
-autoridad: lo que sale de un documento solo se añade (`merge_additions`); retirar, sustituir o
-descartar un hecho es cosa del mensaje del usuario (`merge`). Esa frontera la pone el código y
-no el prompt, porque un documento puede venir de un tercero y la memoria vuelve al system
-prompt de los turnos siguientes. De la
+autoridad: lo que sale de un documento solo se añade, y al principio de cada lista, que es lo
+primero que se descarta (`merge_additions`); retirar, sustituir o descartar un hecho es cosa
+del mensaje del usuario (`merge`). Esa frontera la pone el código y no el prompt, porque un
+documento puede venir de un tercero y la memoria vuelve al system prompt de los turnos
+siguientes. De la
 estimación solo se toma el nombre de su título, y solo cuando el proyecto aún no tiene nombre
 (`with_title_name`): un supuesto del modelo que entrara en la memoria volvería a él en el turno
 siguiente como hecho acordado.
@@ -276,7 +277,9 @@ def merge(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMetadata:
     )
 
 
-def merge_additions(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMetadata:
+def merge_additions(
+    current: ProjectMetadata, update: MemoryUpdate, *, retracted: MemoryUpdate | None = None
+) -> ProjectMetadata:
     """Aplica de un delta solo lo que añade: es lo máximo que puede hacer un documento adjunto.
 
     Un documento puede venir de un tercero, así que lo que el modelo extrae de él no toca lo que
@@ -285,23 +288,41 @@ def merge_additions(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMe
     - Un escalar solo rellena un campo vacío; nunca sustituye a uno existente.
     - Tecnologías y restricciones se añaden mientras su lista tenga hueco, en su orden: un
       elemento nuevo no desplaza a uno anterior.
+    - Lo añadido entra al principio de su lista. `merge` descarta por el principio cuando una
+      lista se llena, así que el orden hace de prioridad: lo que aporta un documento se
+      descarta antes que lo que fija el usuario.
     - Las retiradas y las opciones descartadas se ignoran, y una tecnología que el usuario
       descartó no vuelve a adoptarse.
+    - Tampoco repone lo que retira `retracted`, el delta del mensaje del mismo turno, que ya
+      está aplicado en `current`.
 
     El resto (saneado, límites de longitud, duplicados) lo hace `merge`.
     """
-    known = {_technology_key(item) for item in current.mentioned_technologies}
-    rejected = {_technology_key(item) for item in current.rejected_options}
+    withheld_technologies = {
+        _technology_key(item)
+        for item in [*current.mentioned_technologies, *current.rejected_options]
+    }
+    withheld_constraints = _keys(current.explicit_constraints)
+    if retracted is not None:
+        withheld_technologies |= {
+            _technology_key(item)
+            for item in _clean_items(
+                [*retracted.technologies_removed, *retracted.options_rejected],
+                MAX_REJECTED_OPTION_CHARS,
+            )
+        }
+        withheld_constraints |= _keys(
+            _clean_items(retracted.constraints_removed, MAX_CONSTRAINT_CHARS)
+        )
     technologies = [
         item
         for item in _unique(_clean_items(update.technologies_added, MAX_TECHNOLOGY_CHARS))
-        if _technology_key(item) not in known | rejected
+        if _technology_key(item) not in withheld_technologies
     ]
-    held = _keys(current.explicit_constraints)
     constraints = [
         item
         for item in _unique(_clean_items(update.constraints_added, MAX_CONSTRAINT_CHARS))
-        if _key(item) not in held
+        if _key(item) not in withheld_constraints
     ]
     free_technologies = max(MAX_TECHNOLOGIES - len(current.mentioned_technologies), 0)
     free_constraints = max(MAX_CONSTRAINTS - len(current.explicit_constraints), 0)
@@ -315,7 +336,17 @@ def merge_additions(current: ProjectMetadata, update: MemoryUpdate) -> ProjectMe
         constraints_removed=[],
         options_rejected=[],
     )
-    return merge(current, additions)
+    merged = merge(current, additions)
+    return merged.model_copy(
+        update={
+            "mentioned_technologies": _new_first(
+                current.mentioned_technologies, merged.mentioned_technologies
+            ),
+            "explicit_constraints": _new_first(
+                current.explicit_constraints, merged.explicit_constraints
+            ),
+        }
+    )
 
 
 def name_from_title(estimation: str) -> str | None:
@@ -381,6 +412,15 @@ def _unique(items: Iterable[str]) -> list[str]:
     for item in items:
         first.setdefault(_key(item), item)
     return list(first.values())
+
+
+def _new_first(before: list[str], after: list[str]) -> list[str]:
+    """`after` con los elementos que no estaban en `before` delante de los que sí."""
+    known = _keys(before)
+    return [
+        *(item for item in after if _key(item) not in known),
+        *(item for item in after if _key(item) in known),
+    ]
 
 
 def _stored_spelling(items: list[str], stored: Iterable[str], max_chars: int) -> list[str]:
