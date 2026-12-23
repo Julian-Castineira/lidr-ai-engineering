@@ -5,9 +5,34 @@ que el router traduce. El texto de un documento es un dato de un tercero: aquí 
 acota, y quien compone el prompt lo escapa (`app/prompts/loader.py`).
 """
 
+import io
 import unicodedata
+import zipfile
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Literal
+
+import docx
+import pypdf
+from docx.oxml.ns import qn
+from docx.oxml.xmlchemy import BaseOxmlElement
 
 from app.schemas.session import AttachmentType
+
+# Motivos por los que se rechaza un adjunto: el `type` del error 422 que recibe el cliente.
+RejectionReason = Literal[
+    "too_many_attachments",
+    "attachment_empty",
+    "attachment_too_large",
+    "attachment_unsupported_type",
+    "attachment_encrypted",
+    "attachment_too_many_pages",
+    "attachment_package_too_large",
+    "attachment_unreadable",
+    "attachment_no_text",
+    "attachments_too_long",
+    "attachment_timeout",
+]
 
 # Firma de un PDF y tramo inicial del fichero en el que puede aparecer: la norma admite bytes
 # antes de la cabecera, y los lectores la buscan en los primeros 1.024.
@@ -17,9 +42,113 @@ SIGNATURE_WINDOW_BYTES = 1024
 # un contenedor OLE2.
 ZIP_SIGNATURE = b"PK\x03\x04"
 
+# Elementos (operadores y operandos) que pypdf analiza como mucho en un flujo de contenido. De
+# fábrica son 2.000.000, pensados para no rechazar ningún PDF real: con 300.000, la peor página
+# medida cuesta 2,1 s y 73 MiB. Una página de texto densa tiene miles; una con diagramas
+# vectoriales, decenas de miles.
+PDF_MAX_STREAM_PARSE_UNITS = 300_000
+# Filtros de descompresión de pypdf cuya salida se acota con el máximo descomprimido.
+_PDF_OUTPUT_LIMITS = (
+    "zlib_maximum_output_length",
+    "lzw_maximum_output_length",
+    "run_length_maximum_output_length",
+    "ascii85_maximum_output_length",
+    "brotli_maximum_output_length",
+    "array_based_stream_maximum_output_length",
+)
+
+# Etiquetas de un documento Word (WordprocessingML) que intervienen en su texto.
+_W_PARAGRAPH, _W_TABLE, _W_ROW, _W_CELL = qn("w:p"), qn("w:tbl"), qn("w:tr"), qn("w:tc")
+_W_TEXT = qn("w:t")
+_W_INLINE_TEXT = {
+    qn("w:tab"): "\t",
+    qn("w:ptab"): "\t",
+    qn("w:br"): "\n",
+    qn("w:cr"): "\n",
+    qn("w:noBreakHyphen"): "-",
+}
+# Envoltorios que no son contenido: los controles de contenido, el marcado a medida y las
+# inserciones y destinos de movimiento con seguimiento de cambios, cuando envuelven bloques.
+_W_TRANSPARENT = frozenset(
+    {
+        qn("w:sdt"),
+        qn("w:sdtContent"),
+        qn("w:customXml"),
+        qn("w:smartTag"),
+        qn("w:ins"),
+        qn("w:moveTo"),
+    }
+)
+# Subárboles cuyo texto no forma parte del documento: lo borrado y lo movido a otro sitio con
+# seguimiento de cambios, los dibujos y cuadros de texto (con su copia de compatibilidad) y las
+# propiedades.
+_W_SKIPPED = frozenset(
+    {
+        qn("w:del"),
+        qn("w:moveFrom"),
+        qn("w:drawing"),
+        qn("w:pict"),
+        qn("w:object"),
+        "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent",
+        qn("w:rPr"),
+        qn("w:pPr"),
+    }
+)
+
 _EXTENSIONS: dict[str, AttachmentType] = {".pdf": "pdf", ".docx": "docx"}
 # Caracteres de las categorías C* que la normalización conserva.
 _KEPT_CONTROLS = frozenset("\n\t")
+
+
+class AttachmentError(Exception):
+    """Un adjunto no se puede usar: el router lo traduce a un 422.
+
+    Lleva el motivo, la posición del adjunto entre los del turno (la pone el extractor), el
+    límite superado cuando lo hay y, si el fichero no se pudo leer, el nombre de la clase del
+    error de la biblioteca. Nunca su mensaje, que cita valores del documento.
+    """
+
+    def __init__(
+        self,
+        reason: RejectionReason,
+        *,
+        index: int | None = None,
+        limit: float | None = None,
+        cause: str | None = None,
+    ) -> None:
+        super().__init__(reason)
+        self.reason: RejectionReason = reason
+        self.index = index
+        self.limit = limit
+        self.cause = cause
+
+    def at(self, index: int) -> "AttachmentError":
+        """El mismo rechazo, referido al adjunto de esa posición."""
+        return AttachmentError(self.reason, index=index, limit=self.limit, cause=self.cause)
+
+
+class _DeadlineExceeded(BaseException):
+    """Señal interna: la extracción ha agotado su plazo.
+
+    Hereda de `BaseException` porque pypdf captura `Exception` al extraer un formulario interno
+    y solo lo anota como aviso: una excepción ordinaria se perdería ahí, igual que les ocurriría
+    a `KeyboardInterrupt` o a `asyncio.CancelledError` si lo fuesen. El extractor la convierte
+    en un `AttachmentError` y nunca sale de este módulo.
+    """
+
+
+@dataclass(frozen=True)
+class ExtractedText:
+    """Texto normalizado de un documento. Las páginas solo existen en un PDF."""
+
+    # Fuera del repr: el texto de un documento no debe acabar en un registro ni en una traza.
+    text: str = field(repr=False)
+    pages: int | None = None
+    pages_without_text: int | None = None
+
+
+def _no_deadline() -> None:
+    """Comprobación del plazo de quien extrae sin plazo."""
 
 
 def type_from_extension(filename: str) -> AttachmentType | None:
@@ -70,3 +199,173 @@ def normalize_text(text: str) -> str:
         if stripped or (lines and lines[-1]):
             lines.append(stripped)
     return "\n".join(lines).strip()
+
+
+def pdf_limits(max_uncompressed_bytes: int) -> dict[str, int | None]:
+    """Límites de pypdf con los que se analiza un adjunto, más estrictos que los de fábrica.
+
+    Los de fábrica dejan que un PDF de pocos KiB ocupe decenas de segundos y cientos de MiB.
+    `jbig2dec_binary` nulo impide que pypdf ejecute un programa externo.
+    """
+    limits: dict[str, int | None] = {
+        "stream_parsing_work_maximum_count": PDF_MAX_STREAM_PARSE_UNITS,
+        "jbig2dec_binary": None,
+    }
+    limits.update(dict.fromkeys(_PDF_OUTPUT_LIMITS, max_uncompressed_bytes))
+    return limits
+
+
+def extract_pdf(
+    data: bytes,
+    *,
+    max_pages: int,
+    max_uncompressed_bytes: int,
+    check_deadline: Callable[[], None] = _no_deadline,
+) -> ExtractedText:
+    """Texto de todas las páginas de un PDF, en orden y separadas por una línea en blanco.
+
+    Lanza `AttachmentError` si está cifrado (aunque se abra sin contraseña), si tiene más
+    páginas que el máximo, si no se puede leer o supera los límites de análisis, o si no da
+    texto. `check_deadline` se llama antes y después de cada página y antes de cada operador de
+    su contenido, también dentro de los formularios internos: es lo que permite cortar una
+    página que no termina.
+    """
+
+    def before_operator(_operator: object, _operands: object, _cm: object, _tm: object) -> None:
+        check_deadline()
+
+    texts: list[str] = []
+    pages = 0
+    try:
+        # El cambio de límites solo vale dentro de este bloque y en el contexto de esta llamada.
+        # (el primer argumento es una configuración completa de partida: no se usa).
+        with pypdf.apply_configuration(None, **pdf_limits(max_uncompressed_bytes)):
+            reader = pypdf.PdfReader(io.BytesIO(data), strict=False)
+            if reader.is_encrypted:
+                raise AttachmentError("attachment_encrypted")
+            pages = len(reader.pages)
+            if pages > max_pages:
+                raise AttachmentError("attachment_too_many_pages", limit=max_pages)
+            for page in reader.pages:
+                check_deadline()
+                text = normalize_text(page.extract_text(visitor_operand_before=before_operator))
+                if text:
+                    texts.append(text)
+                check_deadline()
+    except AttachmentError:
+        raise
+    except Exception as exc:
+        # Todo error de la biblioteca, incluido el de sus límites. `from None`: su mensaje cita
+        # valores del documento y no debe viajar con el rechazo.
+        raise AttachmentError("attachment_unreadable", cause=type(exc).__name__) from None
+    if not texts:
+        raise AttachmentError("attachment_no_text")
+    return ExtractedText(
+        text="\n\n".join(texts), pages=pages, pages_without_text=pages - len(texts)
+    )
+
+
+def extract_docx(
+    data: bytes,
+    *,
+    max_uncompressed_bytes: int,
+    check_deadline: Callable[[], None] = _no_deadline,
+) -> ExtractedText:
+    """Texto del cuerpo de un documento Word: párrafos y tablas, en el orden del documento.
+
+    Lanza `AttachmentError` si el paquete declara más contenido descomprimido que el máximo (se
+    comprueba antes de descomprimir nada), si no es un documento Word válido o si no da texto.
+    `check_deadline` se llama en cada bloque del cuerpo.
+
+    python-docx abre el paquete y analiza el XML sin resolver entidades, pero el texto no sale
+    de su API de lectura, que pierde sin avisar el de los controles de contenido y el de las
+    inserciones con seguimiento de cambios: se recorre el árbol del cuerpo.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            # zipfile no entrega más bytes de los declarados, y falla si no coinciden.
+            declared = sum(entry.file_size for entry in package.infolist())
+        if declared > max_uncompressed_bytes:
+            raise AttachmentError("attachment_package_too_large", limit=max_uncompressed_bytes)
+        document = docx.Document(io.BytesIO(data))
+        lines = list(_block_lines(document.element.body, check_deadline))
+    except AttachmentError:
+        raise
+    except Exception as exc:
+        raise AttachmentError("attachment_unreadable", cause=type(exc).__name__) from None
+    text = normalize_text("\n".join(lines))
+    if not text:
+        raise AttachmentError("attachment_no_text")
+    return ExtractedText(text=text)
+
+
+def _children(container: BaseOxmlElement) -> Iterator[BaseOxmlElement]:
+    """Hijos de un contenedor de un documento Word, entrando en los envoltorios y sin lo que
+    no forma parte del texto."""
+    for child in container.iterchildren():
+        if child.tag in _W_SKIPPED:
+            continue
+        if child.tag in _W_TRANSPARENT:
+            yield from _children(child)
+        else:
+            yield child
+
+
+def _block_lines(container: BaseOxmlElement, check_deadline: Callable[[], None]) -> Iterator[str]:
+    """Líneas de un contenedor de bloques: el cuerpo, o el contenido de un control."""
+    for block in _children(container):
+        check_deadline()
+        if block.tag == _W_PARAGRAPH:
+            yield _paragraph_text(block)
+        elif block.tag == _W_TABLE:
+            yield from _table_lines(block, check_deadline)
+
+
+def _table_lines(table: BaseOxmlElement, check_deadline: Callable[[], None]) -> Iterator[str]:
+    """Una línea por fila, con las celdas separadas por ` | `.
+
+    Una celda combinada es un solo elemento, así que cuenta una vez. Las tablas que contiene
+    una fila se escriben después de ella.
+    """
+    for row in _children(table):
+        if row.tag != _W_ROW:
+            continue
+        check_deadline()
+        cells: list[str] = []
+        nested: list[str] = []
+        for cell in _children(row):
+            if cell.tag != _W_CELL:
+                continue
+            paragraphs: list[str] = []
+            for block in _children(cell):
+                if block.tag == _W_PARAGRAPH:
+                    paragraphs.append(_paragraph_text(block).strip())
+                elif block.tag == _W_TABLE:
+                    nested.extend(_table_lines(block, check_deadline))
+            cells.append(" ".join(text for text in paragraphs if text))
+        if any(cells):
+            yield " | ".join(cells)
+        yield from nested
+
+
+def _paragraph_text(paragraph: BaseOxmlElement) -> str:
+    """Texto de un párrafo, con sus tabuladores y saltos de línea.
+
+    Incluye el de los hipervínculos, los controles de contenido y las inserciones con
+    seguimiento de cambios, que están a cualquier profundidad dentro del párrafo.
+    """
+    parts: list[str] = []
+
+    def walk(node: BaseOxmlElement) -> None:
+        for child in node.iterchildren():
+            if child.tag in _W_SKIPPED:
+                continue
+            if child.tag == _W_TEXT:
+                parts.append(child.text or "")
+            elif child.tag in _W_INLINE_TEXT:
+                parts.append(_W_INLINE_TEXT[child.tag])
+            else:
+                walk(child)
+
+    walk(paragraph)
+    return "".join(parts)

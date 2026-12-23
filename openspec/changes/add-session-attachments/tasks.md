@@ -34,13 +34,13 @@
 
 ## 3. Extracción de PDF y de Word
 
-- [ ] 3.1 Crear `tests/documents.py` (decisión 20), con los constructores de documentos de prueba, todos con datos ficticios, y `tests/unit/test_documents.py`, que comprueba que generan lo que dicen. Verificar que pasa y que `git status` no muestra ningún `.pdf` ni `.docx`:
+- [x] 3.1 Crear `tests/documents.py` (decisión 20), con los constructores de documentos de prueba, todos con datos ficticios, y `tests/unit/test_documents.py`, que comprueba que generan lo que dicen. Verificar que pasa y que `git status` no muestra ningún `.pdf` ni `.docx`:
   - PDF escrito a mano como bytes: una lista de páginas con sus líneas de texto, con o sin compresión, con un formulario interno opcional y con un relleno opcional hasta un tamaño dado. `pypdf` lo lee en modo estricto y devuelve el mismo texto, con acentos, `€`, `&` y `<`; una página sin líneas da un texto vacío;
   - variantes hostiles: una página con N operaciones de texto, una página cuyo contenido se expande a N bytes y una página que invoca N veces un formulario interno de M operaciones;
   - PDF cifrado con contraseña de apertura y PDF protegido solo con contraseña de permisos, con el escritor de `pypdf` y RC4: `is_encrypted` es verdadero en los dos;
   - documento Word con párrafos y tablas, y variantes con un control de contenido, una inserción y un borrado con seguimiento de cambios, celdas combinadas, una tabla anidada, un hipervínculo y una cabecera: `python-docx` los abre;
   - paquetes no válidos: un ZIP con un fichero de texto, la firma de un ZIP seguida de bytes aleatorios y un `.docx` de unos 100 KiB que declara 20 MiB descomprimidos.
-- [ ] 3.2 Escribir en `tests/unit/test_attachment_extraction.py` los tests de `extract_pdf` y verificar que fallan:
+- [x] 3.2 Escribir en `tests/unit/test_attachment_extraction.py` los tests de `extract_pdf` y verificar que fallan:
   - tres páginas con textos distintos: el texto los contiene en orden, separados por una línea en blanco, con `pages` 3 y `pages_without_text` 0; con la segunda página en blanco, `pages` 3 y `pages_without_text` 1;
   - un texto de 20.000 caracteres sale completo, y cada página sale normalizada;
   - cifrado con contraseña de apertura, y protegido solo con contraseña de permisos: `attachment_encrypted`;
@@ -50,8 +50,8 @@
   - todas las páginas sin texto: `attachment_no_text`;
   - plazo: con una función de comprobación que vence tras N llamadas, la extracción se corta dentro de una página, también cuando el operador está dentro de un formulario interno;
   - límites de `pypdf` (decisión 7): sus nombres existen en `pypdf.Configuration`, con 300.000 elementos por flujo, el máximo descomprimido en los seis filtros y ningún programa externo; fuera de la extracción, `pypdf` conserva sus límites de fábrica.
-- [ ] 3.3 Implementar en `app/services/attachments.py` `AttachmentError`, la señal interna del plazo y `extract_pdf` (decisiones 7 y 8). Verificar que pasan los tests de 3.2, `ruff` y `mypy`.
-- [ ] 3.4 Añadir al mismo fichero los tests de `extract_docx` y verificar que fallan:
+- [x] 3.3 Implementar en `app/services/attachments.py` `AttachmentError`, la señal interna del plazo y `extract_pdf` (decisiones 7 y 8). Verificar que pasan los tests de 3.2, `ruff` y `mypy`.
+- [x] 3.4 Añadir al mismo fichero los tests de `extract_docx` y verificar que fallan:
   - los cinco escenarios de «Texto de un documento Word»: párrafos y tablas en orden, con la línea `Módulo | Horas`; celdas combinadas con «Total» una sola vez; el texto del control de contenido y el de la inserción, sin el texto borrado; la tabla anidada después de la fila que la contiene; y la cabecera, sin extraer;
   - el texto de un hipervínculo se incluye; `w:tab` sale como tabulador y `w:br` como salto de línea; varios párrafos en una celda se unen con un espacio; un texto movido con seguimiento aparece una sola vez, en su destino;
   - en un documento sin esos elementos, el texto coincide con el `Paragraph.text` de cada párrafo;
@@ -59,7 +59,7 @@
   - un `.docx` que declara 20 MiB descomprimidos, con un máximo de 10 MiB: `attachment_package_too_large`, con el máximo, también cuando su XML no es válido (el tamaño se comprueba antes de abrir nada);
   - un documento sin texto en el cuerpo: `attachment_no_text`;
   - plazo: con una función de comprobación que vence tras N llamadas, el recorrido se corta entre dos bloques del cuerpo.
-- [ ] 3.5 Implementar `extract_docx` (decisión 9). Verificar que pasan los tests de 3.4, `ruff` y `mypy`, y que `app/services/attachments.py` no importa FastAPI.
+- [x] 3.5 Implementar `extract_docx` (decisión 9). Verificar que pasan los tests de 3.4, `ruff` y `mypy`, y que `app/services/attachments.py` no importa FastAPI.
 
 ## 4. `AttachmentExtractor`: límites, presupuesto, plazo y concurrencia
 
