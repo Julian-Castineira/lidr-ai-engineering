@@ -332,6 +332,8 @@ Reglas de `<conversacion>`:
 - Eventos nuevos: `session_created`, `session_turn_completed`, `session_memory_extracted` y `session_memory_extraction_failed`. A los campos que pide la spec, `session_turn_completed` añade `history_chars`, el tamaño del historial, para vigilar el presupuesto.
 - `SENSITIVE_KEYS` añade `transcript`, `history`, `project_metadata` y `session_id`.
 - El renderer va envuelto en una función que recorta a 8 caracteres el segmento que sigue a `/sessions/` en la línea ya escrita, esté en el campo que esté y sea cual sea el tipo del valor que lo contiene.
+- En los registros del servidor HTTP (los loggers `uvicorn*`: la línea de acceso, la de un intento de conexión WebSocket y las trazas ASGI), un procesador recorta a 8 caracteres todo identificador con forma de UUID del mensaje. El `request_id` es un campo aparte y no se toca.
+- `RequestIdMiddleware` trata como inválido el `X-Request-ID` que repite un identificador con forma de UUID de la URL de la petición, esté en la ruta o en la query. Compara sin separadores y sin distinguir mayúsculas.
 - El logger del analizador de formularios (`python_multipart`) se limita a ERROR: sus avisos citan bytes del cuerpo recibido.
 
 **Por qué.**
@@ -339,14 +341,23 @@ Reglas de `<conversacion>`:
 - El identificador es la única credencial de la sesión, y uvicorn registra la ruta completa en su línea de acceso. Sin el recorte, cada turno lo dejaría escrito en los registros. Los 8 caracteres que se muestran bastan para seguir una sesión y dejan sin revelar 90 de los 122 bits aleatorios de un UUID versión 4.
 - En el middleware y no en la dependencia que resuelve la sesión: el framework lee el formulario antes de resolver las dependencias, y el 400 de un formulario ilegible se registraría sin `session`.
 - Sobre la línea renderizada y no campo a campo: la ruta puede llegar dentro de una lista, de un diccionario, de una traza o del `repr` de un objeto, y un procesador que solo mirase los valores de texto de primer nivel la dejaría pasar. Para que el recorte no rompa el JSON de la línea, un segmento termina también en la barra invertida y en los caracteres de control: nunca se lleva el escape de una comilla.
+- El recorte de `/sessions/<id>` no alcanza al identificador que el cliente escribe en otro sitio de la URL: en la query (`?session_id=`), tras una barra de más o en una ruta con otro nombre. El servidor registra la URL entera, también la de las peticiones que acaban en 404. Recortar por la forma, y no por el lugar, cubre esos casos.
+- Solo en los registros del servidor y solo en el mensaje: el `request_id` que genera el servicio es un UUID, y recortarlo en todas las líneas rompería la correlación. Los identificadores de los registros de terceros tampoco se tocan.
+- El `request_id` se escribe en todos los eventos de la petición y vuelve en la respuesta. Si repitiera el identificador que el servidor acaba de recortar en la URL, el recorte no serviría de nada. Es el descuido verosímil: un cliente que correlaciona sus turnos con el identificador de la sesión.
+- Queda sin cubrir lo que solo el cliente puede evitar: un `X-Request-ID` con el identificador de una sesión en una petición cuya URL no lo lleva, y un identificador escrito de forma que no se reconoce (por ejemplo, con los guiones codificados como `%2D` en la query). La spec lo dice y el README lo advierte.
 
 **Cambia respecto a la primera implementación.** La sesión se vinculaba en la dependencia y el recorte era un procesador de la cadena compartida que solo miraba los valores de texto de primer nivel. La revisión de trazabilidad de la tarea 9.4 encontró los dos huecos frente a la spec, que pide `session` en los eventos de toda petición sobre una sesión y el recorte en cualquier registro: el 400 sin `session` y la ruta anidada sin recortar.
+
+La verificación previa al archivado encontró un tercero: el identificador completo llegaba a los registros si el cliente lo repetía en el `X-Request-ID`, en la query o en una ruta mal escrita. La spec decía que no debía aparecer nunca. Ahora el servicio cubre los tres casos cuando el identificador va en la URL, y la spec acota la garantía a lo que el servicio controla y nombra lo que queda fuera.
 
 **Alternativas descartadas.**
 
 - Desactivar la línea de acceso: se pierde un registro útil y depende de cómo se arranque el servidor.
 - Llevar el identificador en una cabecera: el enunciado fija la ruta.
 - Recorrer los valores anidados de cada evento: no alcanza al `repr` de un objeto ni al texto de una traza ya formateada.
+- Recortar todo identificador con forma de UUID en todos los registros: recortaría el `request_id`, que dejaría de coincidir con el de la cabecera de la respuesta.
+- Rechazar cualquier `X-Request-ID` con forma de UUID: es el formato habitual de un identificador de correlación, y el que envía el formulario.
+- Consultar el almacén para saber si un `X-Request-ID` es el identificador de una sesión viva: acopla el registro al almacén y convierte la cabecera de la respuesta en un oráculo, porque quien probase identificadores sabría cuáles existen.
 
 ### 18. Valores por defecto
 
@@ -395,7 +406,7 @@ El límite depende de la configuración: quien suba `SESSION_MAX_HISTORY_CHARS` 
 
 - **[Estado en el proceso]** Las sesiones se pierden al reiniciar y exigen un solo worker → Documentado en el README y en el docstring del store; `SessionStore` aísla el almacenamiento.
 - **[Sin autenticación ni límite de peticiones]** Quien alcance el servicio puede gastar tokens, igual que hoy con `/estimate`, y descartar las sesiones de otros creando más de `SESSION_MAX_SESSIONS` → El servicio es local; el TTL y el máximo de sesiones acotan la memoria. Queda fuera de alcance.
-- **[Identificador como credencial]** Quien lo conozca lee la memoria y continúa la conversación → UUID v4, sin endpoint de listado y abreviado en todos los registros.
+- **[Identificador como credencial]** Quien lo conozca lee la memoria y continúa la conversación → UUID v4, sin endpoint de listado y abreviado en los eventos del servicio y en la URL que registra el servidor. Si el cliente lo envía como `X-Request-ID` de una petición cuya URL no lo lleva, queda registrado (decisión 17).
 - **[Prompt injection persistente]** Un texto breve y engañoso puede quedar en la memoria y volver al system prompt → Saneado, límites y bloque presentado como datos. El riesgo residual se limita a la propia sesión.
 - **[La transcripción original sale de la ventana]** Un detalle que no esté en la memoria ni en la última estimación se pierde desde la consulta del octavo turno → Es el comportamiento que pide el enunciado. El resumen acumulativo queda para el directo.
 - **[Hechos perdidos si falla la extracción]** El turno siguiente solo lee su propio mensaje, así que esos hechos no se reintentan → Aviso en el registro; la memoria se devuelve en cada respuesta, el mensaje sigue seis turnos en la ventana y el usuario puede repetirlo.

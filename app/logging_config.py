@@ -5,7 +5,8 @@ LiteLLM, httpx…) salen por el mismo handler: una línea JSON por evento en tes
 production, o consola legible en development (`LOG_FORMAT` lo fuerza). El contexto por
 petición (`request_id` y, en las sesiones, `session`) se añade con `structlog.contextvars`.
 Nunca se registra contenido: los campos con nombre sensible se sustituyen por `[REDACTED]`
-como segunda barrera, y el identificador de una sesión solo aparece abreviado.
+como segunda barrera, y el identificador de una sesión solo aparece abreviado, también en la
+URL que registra el servidor HTTP.
 """
 
 import logging
@@ -63,6 +64,17 @@ _SEGMENT_CHAR = r"""[^/?#\s"'\\\x00-\x1f\x7f]"""
 _SESSION_PATH = re.compile(
     rf"(?<=/sessions/)({_SEGMENT_CHAR}{{{SESSION_ID_LOG_CHARS}}}){_SEGMENT_CHAR}+"
 )
+# Un identificador con forma de UUID: 32 dígitos hexadecimales, con sus guiones o sin ellos. Lo
+# delimita cualquier carácter que no sea un dígito hexadecimal, y también un escape de URL
+# (`%2F`), que acaba en dos de ellos.
+_HEX = "[0-9A-Fa-f]"
+_UUID_SHAPED = re.compile(
+    rf"(?:(?<!{_HEX})|(?<=%{_HEX}{{2}}))"
+    rf"{_HEX}{{8}}(?:-?{_HEX}{{4}}){{3}}-?{_HEX}{{12}}(?!{_HEX})"
+)
+# El logger raíz del servidor HTTP: `uvicorn.access`, `uvicorn.error` y `uvicorn.asgi` cuelgan
+# de él.
+SERVER_LOGGER = "uvicorn"
 # Marca el handler que instala configure_logging, para no tocar los de pytest o Streamlit.
 _HANDLER_FLAG = "_app_structured_logging"
 
@@ -99,6 +111,27 @@ def _abbreviating_session_paths(renderer: Processor) -> Processor:
     return render
 
 
+def _abbreviated(match: re.Match[str]) -> str:
+    return match.group(0)[:SESSION_ID_LOG_CHARS]
+
+
+def abbreviate_server_identifiers(
+    _logger: Any, _method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Recorta los identificadores con forma de UUID del mensaje de los registros del servidor.
+
+    El servidor HTTP registra la URL entera de cada petición: en la línea de acceso, en la de
+    un intento de conexión WebSocket y en las trazas ASGI. El recorte de `/sessions/<id>` no
+    alcanza al identificador que el cliente escribe en otro sitio (la query, una ruta mal
+    escrita), así que aquí se recorta por su forma. Solo el mensaje y solo en esos registros:
+    el `request_id`, que por defecto es un UUID, tiene que llegar entero para correlacionar.
+    """
+    name, event = event_dict.get("logger"), event_dict.get("event")
+    if isinstance(name, str) and isinstance(event, str) and name.partition(".")[0] == SERVER_LOGGER:
+        event_dict["event"] = _UUID_SHAPED.sub(_abbreviated, event)
+    return event_dict
+
+
 def resolve_format(settings: Settings) -> Literal["console", "json"]:
     if settings.log_format != "auto":
         return settings.log_format
@@ -110,6 +143,7 @@ def _shared_processors() -> list[Processor]:
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
+        abbreviate_server_identifiers,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         redact_sensitive,
         structlog.processors.StackInfoRenderer(),
@@ -177,10 +211,39 @@ def _remove_own_handlers(root: logging.Logger) -> None:
 REQUEST_ID_HEADER = "X-Request-ID"
 # Formato aceptado para un identificador recibido: evita inyectar texto en los registros.
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# Los separadores que admite ese formato no cuentan al buscar un identificador dentro de él.
+_REQUEST_ID_SEPARATOR = re.compile(r"[._-]")
 
 
 def new_request_id() -> str:
     return uuid.uuid4().hex
+
+
+def _url_identifiers(scope: Scope) -> set[str]:
+    """Identificadores con forma de UUID de la URL de una petición, en hexadecimal."""
+    query = scope.get("query_string", b"").decode("latin-1")
+    url = f"{scope.get('path', '')}?{query}"
+    return {match.group(0).replace("-", "").lower() for match in _UUID_SHAPED.finditer(url)}
+
+
+def _repeats_url_identifier(request_id: str, scope: Scope) -> bool:
+    """Si un `X-Request-ID` contiene un identificador de la URL de su petición.
+
+    El servidor recorta esos identificadores en la URL que registra. El `request_id` se
+    escribe en todos los eventos de la petición y vuelve en la respuesta: si repitiera uno,
+    el recorte no serviría de nada. Es el descuido verosímil de un cliente que correlaciona
+    sus turnos con el identificador de la sesión. Se compara sin separadores ni mayúsculas.
+    """
+    flat = _REQUEST_ID_SEPARATOR.sub("", request_id).lower()
+    return any(identifier in flat for identifier in _url_identifiers(scope))
+
+
+def _accepted_request_id(scope: Scope) -> str | None:
+    """El `X-Request-ID` recibido, si sirve: formato válido y sin repetir la URL."""
+    incoming = _header(scope, REQUEST_ID_HEADER.lower())
+    if incoming is None or _VALID_REQUEST_ID.fullmatch(incoming) is None:
+        return None
+    return None if _repeats_url_identifier(incoming, scope) else incoming
 
 
 def bind_session(session_id: str) -> None:
@@ -216,9 +279,10 @@ def session_of_path(path: str) -> str | None:
 class RequestIdMiddleware:
     """Asocia un `request_id` a cada petición HTTP y lo devuelve en `X-Request-ID`.
 
-    Usa el de la cabecera si tiene un formato válido y si no genera uno. Se vincula con
-    `contextvars`, que llegan también a los hilos de `anyio.to_thread` y del threadpool de
-    Starlette. Middleware ASGI puro: no bufferiza ni envuelve la respuesta en otra tarea.
+    Usa el de la cabecera si tiene un formato válido y no repite un identificador de la URL
+    de la petición, y si no genera uno. Se vincula con `contextvars`, que llegan también a
+    los hilos de `anyio.to_thread` y del threadpool de Starlette. Middleware ASGI puro: no
+    bufferiza ni envuelve la respuesta en otra tarea.
 
     Si la ruta nombra una sesión, vincula también su identificador abreviado (`session`). Se
     hace aquí y no en el endpoint porque el framework lee el formulario de un turno antes de
@@ -233,9 +297,7 @@ class RequestIdMiddleware:
             await self._app(scope, receive, send)
             return
 
-        incoming = _header(scope, REQUEST_ID_HEADER.lower())
-        valid = incoming is not None and _VALID_REQUEST_ID.fullmatch(incoming) is not None
-        request_id = incoming if valid and incoming is not None else new_request_id()
+        request_id = _accepted_request_id(scope) or new_request_id()
 
         async def send_with_header(message: Message) -> None:
             if message["type"] == "http.response.start":

@@ -43,7 +43,7 @@ Objetivo: que tras varios turnos el modelo mantenga el nombre y los hechos acord
   - La huella del evento `prompt_rendered` se calcula sin la memoria, para que no derive de datos del usuario.
 - **Pasarela y caché** (`app/services/llm_gateway.py`, `app/services/cache.py`): la consulta asíncrona acepta un esquema de salida opcional, que pasa a formar parte de la clave de caché cuando se usa. Las claves de las consultas sin esquema no cambian.
 - **Configuración:** `SESSION_MAX_TURNS`, `SESSION_MAX_HISTORY_CHARS`, `SESSION_TTL_S`, `SESSION_MAX_SESSIONS`, `SESSION_PROMPT_VERSION` (`v4`, validada al arrancar), `SESSION_MEMORY_MAX_TOKENS` y `SESSION_MEMORY_EFFORT`.
-- **Registro:** eventos de sesión y de extracción, sin contenido ni valores de la memoria. El identificador de sesión aparece solo abreviado (8 caracteres), también en la línea de acceso del servidor HTTP, y se redactan más nombres de campo.
+- **Registro:** eventos de sesión y de extracción, sin contenido ni valores de la memoria. El identificador de sesión aparece solo abreviado (8 caracteres) en los eventos del servicio y en la URL que registra el servidor HTTP, y se redactan más nombres de campo. Un `X-Request-ID` que repita un identificador de la URL se descarta (precisado en la verificación: decisión 17 del diseño).
 - **Dependencia:** `python-multipart` pasa a ser dependencia directa. Ya está instalada (0.0.34) como dependencia transitiva de Streamlit.
 - **Tests:** los dos tests de integración del enunciado que corresponden a este cambio (continuidad entre dos turnos y límite de la ventana tras 8 turnos), con `httpx.AsyncClient` y `ASGITransport`, más los unitarios de cada pieza. El test del adjunto llega con `add-session-attachments`.
 - **Documentación:** README (sesiones, memoria, ventana, límites y cómo se extrae la memoria), `.env.example`, `CLAUDE.md`, el `context` de `openspec/config.yaml` y la descripción de OpenAPI.
@@ -67,7 +67,7 @@ Objetivo: que tras varios turnos el modelo mantenga el nombre y los hechos acord
 - `prompt-templates`: la huella del evento `prompt_rendered` deja fuera los datos derivados del usuario que el system prompt pueda incluir.
 - `llm-gateway`: la consulta asíncrona acepta un esquema de salida opcional.
 - `llm-response-cache`: la clave de caché incluye el esquema de salida cuando se pide.
-- `structured-logging`: los valores de la memoria y el identificador completo de la sesión quedan fuera de los registros, y se redactan más nombres de campo.
+- `structured-logging`: los valores de la memoria y el identificador completo de la sesión quedan fuera de los eventos del servicio y de la URL que registra el servidor, se redactan más nombres de campo y el `request_id` no puede repetir un identificador de la URL.
 
 ## Impact
 

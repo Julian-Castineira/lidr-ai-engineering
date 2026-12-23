@@ -4,6 +4,7 @@ contenido."""
 import json
 import logging
 from collections.abc import Iterator
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -202,13 +203,18 @@ class AccessLoggingServer:
             await self._application(scope, receive, send)
             return
 
+        # La ruta y la query, como las escribe uvicorn (`get_path_with_query_string`).
+        target = quote(scope["path"])
+        if scope["query_string"]:
+            target = f"{target}?{scope['query_string'].decode('ascii')}"
+
         async def send_logging_access(message: Message) -> None:
             if message["type"] == "http.response.start":
                 logging.getLogger("uvicorn.access").info(
                     '%s - "%s %s HTTP/%s" %d',
                     "127.0.0.1:50000",
                     scope["method"],
-                    scope["path"],
+                    target,
                     scope["http_version"],
                     message["status"],
                 )
@@ -254,3 +260,60 @@ def test_access_line_of_a_turn_rejected_before_resolving_the_session_carries_it(
     assert session_id not in output
     assert "Ana Pérez" not in output
     assert json_debug_app.calls == []
+
+
+def test_session_identifier_repeated_by_the_client_stays_out_of_the_logs(
+    json_debug_app: FakeLiteLLM, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # El cliente repite el identificador donde no toca: como `X-Request-ID` de sus peticiones,
+    # en la query y en una ruta mal escrita.
+    json_debug_app.script[PRIMARY] = [
+        make_model_response(ESTIMATION),
+        make_model_response(MEMORY_UPDATE),
+    ]
+    form = {"transcript": TRANSCRIPTION, **ESTIMATION_PARAMS}
+
+    with TestClient(AccessLoggingServer(app)) as client:
+        session_id = client.post("/api/v1/sessions").json()["session_id"]
+        session_hex = session_id.replace("-", "")
+        turn = client.post(
+            f"/api/v1/sessions/{session_id}/estimate",
+            files={name: (None, value) for name, value in form.items()},
+            headers={"X-Request-ID": session_id},
+        )
+        state = client.get(
+            f"/api/v1/sessions/{session_id}", headers={"X-Request-ID": session_hex.upper()}
+        )
+        by_query = client.get(
+            "/api/v1/sessions",
+            params={"session_id": session_id},
+            headers={"X-Request-ID": f"consulta-{session_id}"},
+        )
+        mistyped = client.get(
+            f"/api/v1/sessions//{session_id}", headers={"X-Request-ID": session_id}
+        )
+
+    responses = (turn, state, by_query, mistyped)
+    assert [response.status_code for response in responses] == [200, 200, 405, 404]
+    # La respuesta devuelve un identificador de petición nuevo, no el que envió el cliente.
+    request_ids = [response.headers["X-Request-ID"] for response in responses]
+    assert all(session_hex not in request_id.replace("-", "").lower() for request_id in request_ids)
+    output = capsys.readouterr().err
+    for written in (session_id, session_id.upper(), session_hex, session_hex.upper()):
+        assert written not in output
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+
+    def of_request(request_id: str) -> list[dict[str, object]]:
+        return [event for event in events if event.get("request_id") == request_id]
+
+    # Cada petición conserva su correlación con el identificador nuevo y la sesión abreviada.
+    turn_events = of_request(request_ids[0])
+    assert "session_turn_completed" in [event["event"] for event in turn_events]
+    assert {event["session"] for event in turn_events} == {session_id[:8]}
+    # Las dos peticiones que no llegan a ninguna sesión solo dejan su línea de acceso.
+    (query_access,) = of_request(request_ids[2])
+    assert f"GET /api/v1/sessions?session_id={session_id[:8]} HTTP/1.1" in str(
+        query_access["event"]
+    )
+    (mistyped_access,) = of_request(request_ids[3])
+    assert f"GET /api/v1/sessions//{session_id[:8]} HTTP/1.1" in str(mistyped_access["event"])
