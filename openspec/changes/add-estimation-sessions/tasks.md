@@ -227,9 +227,35 @@
 
   **Para `add-session-attachments`** (riesgo anotado en el diseño): una parte con nombre de fichero no cuenta para el límite de 1 MiB por campo; enviada con un nombre de campo desconocido se ignora, y enviada como `transcript` produce el 422 por defecto del framework, que devuelve el nombre y el tamaño de la subida, no su contenido.
 
+## 10. Verificación previa al archivado
+
+- [x] 10.1 Verificar el cambio con `openspec-verify-change`: tareas, requisitos y escenarios de las specs delta contra el código y los tests, decisiones del diseño, documentación y convenciones del repo. Resolver o justificar cada hallazgo antes de archivar.
+
+  Resultado (23-12-2026): ningún hallazgo crítico; 2 avisos, los dos corregidos, y 12 sugerencias.
+
+  **Método.** Dos revisiones independientes, de solo lectura. Una recorrió los 36 requisitos de las siete specs delta contra el código: 35 conformes y 1 parcial. La otra, las 18 decisiones del diseño, la documentación y las convenciones del repo: todas se cumplen. Cada hallazgo se contrastó con el código antes de actuar.
+
+  **Avisos corregidos.**
+
+  | Qué fallaba | Corrección |
+  |---|---|
+  | El identificador completo de una sesión llegaba a los registros si el cliente lo repetía fuera de la ruta `/sessions/<id>`: en la query, en una ruta mal escrita o como `X-Request-ID`. La spec decía que no debía aparecer nunca | En los registros del servidor HTTP se recorta todo identificador con forma de UUID del mensaje, y el `X-Request-ID` que repite un identificador de la URL de su petición se descarta (decisión 17). La spec acota la garantía y nombra el caso que queda fuera: el identificador enviado como `X-Request-ID` de una petición cuya URL no lo lleva |
+  | El README decía que, si falla la extracción, la memoria no cambia y `memory_updated` es `false`. El nombre del título de la estimación se toma igualmente | README corregido; el código y la spec ya coincidían |
+
+  **Cambios en las specs por el primer aviso** (`structured-logging`): «Identificador de sesión abreviado» ya no dice que el identificador no aparece nunca en los registros, sino que el servicio no lo incluye en sus eventos; requisito nuevo «Identificadores de la URL abreviados en los registros del servidor» (3 escenarios); y «Identificador de petición», de la Sesión 4, pasa a MODIFIED con sus 4 escenarios y 3 más. Las specs delta suman 38 requisitos y 139 escenarios (36 y 129 antes).
+
+  **Sugerencias.**
+
+  - Aplicadas (9): precisiones en el diseño («séptimo turno», 2,16 caracteres por token), en `.env.example`, en el README (parámetros de la extracción, tecnologías retiradas, purga perezosa de las sesiones caducadas y quién vincula `session` al crear la sesión), en la propuesta (tokens medidos con la `v4`) y en la spec `project-memory` (qué límites enumera el prompt de extracción).
+  - Justificadas, sin cambio (2): `PRICING_VERIFIED_ON` fecha la última comprobación de toda la tabla de precios y se actualiza al cerrar la sesión, con las dos páginas oficiales; y `neutralize_closing_tag` solo neutraliza la etiqueta de cierre escrita exactamente, que es lo que pide la spec vigente (su endurecimiento se propone en `add-session-attachments`).
+  - Pendiente de decisión (1, y parte de otra): dos precisiones en `CLAUDE.md` y en el `context` de `openspec/config.yaml`. Ninguna afecta al comportamiento.
+
+  **Comprobaciones.** `uv run pytest`: 1.021 en verde y 13 `live` excluidos (943 al cerrar la tarea 9.4; 78 casos nuevos). `ruff check`, `ruff format --check` (160 ficheros), `mypy` (37 ficheros), `openspec validate add-estimation-sessions --strict` y `openspec validate --specs` (9 specs), sin errores. Los tests del aviso fallaban antes del arreglo (68 de 76) y detectan 14 mutaciones del código, aplicadas en memoria. Servidor uvicorn real con claves falsas, sin llamadas al LLM: las seis variantes del aviso responden con un `X-Request-ID` nuevo, el registro no contiene el identificador completo en ninguna de sus líneas, un `X-Request-ID` con forma de UUID que no está en la URL se propaga entero y el intento de conexión WebSocket sale recortado.
+
+  **No verificado.** Cómo pinta Swagger UI el formulario en un navegador. Y una consulta con esquema de salida contra un Redis real: Docker no estaba arrancado; la clave no depende del almacén, y `RedisCache` se prueba con un cliente simulado.
+
 ## Workflow follow-up
 
-- Verificar el cambio con `openspec-verify-change` y resolver o justificar sus hallazgos.
 - Archivar el cambio con `openspec-archive-change` y comprobar que `openspec/specs/` incorpora `estimation-sessions` y `project-memory` y los deltas de las otras cinco capacidades.
 - Continuar con el cambio `add-session-attachments` (paso 3 del enunciado), que añade los ficheros al formulario del turno, el límite del cuerpo y el tercer test del enunciado; después, `add-conversation-form`. Sus límites de adjuntos deben respetar el umbral de 100.000 tokens del modelo principal (decisión 18).
 - La memoria `docs/sesiones/sesion-05.md`, la fila del índice de entregas y la versión `0.5.0` se hacen al cerrar la sesión, con los tres cambios archivados.
