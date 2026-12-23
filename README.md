@@ -81,7 +81,7 @@ uv run mypy app experiments streamlit_app.py
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming), una sesión de tres turnos y la evaluación del prompt de la memoria
+uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming), una sesión de tres turnos, otra con documentos adjuntos y la evaluación del prompt de la memoria
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -228,7 +228,7 @@ Si una extracción falla (error del proveedor, salida cortada o JSON inválido),
 uv run pytest -m live tests/live/test_memory_extraction_live.py -s
 ```
 
-**Coste.** Un turno son dos consultas al modelo, una detrás de otra, y tres si lleva adjuntos: la estimación y las dos extracciones. `usage`, `latency_ms`, `cost_usd` y `cache_hit` de la respuesta son los de la estimación; los de cada extracción solo aparecen en los registros (`session_memory_extracted`). En la prueba real de esta sección, cada estimación costó unos 0,001 USD y tardó unos 6 s, y cada extracción, unos 0,0005 USD y 1,5 s. Una conversación repetida se sirve entera desde la caché, sin coste.
+**Coste.** Un turno son dos consultas al modelo, una detrás de otra, y tres si lleva adjuntos: la estimación y las dos extracciones. `usage`, `latency_ms`, `cost_usd` y `cache_hit` de la respuesta son los de la estimación; los de cada extracción solo aparecen en los registros (`session_memory_extracted`). En la prueba real de esta sección, cada estimación costó unos 0,0012 USD y tardó entre 5 y 8 s, y cada extracción, unos 0,0006 USD y entre 1,3 y 2 s. En la prueba real con adjuntos, el turno con un PDF y un Word costó 0,0029 USD: 0,0017 la estimación y 0,0006 y 0,0007 las dos extracciones, que sumaron 2,8 s. Una conversación repetida se sirve entera desde la caché, sin coste.
 
 **Por qué en la memoria del proceso.** Las sesiones se guardan en un diccionario del proceso (`InMemorySessionStore`): es lo que pide el ejercicio en esta fase, una sesión es una conversación de minutos y no guarda nada que deba sobrevivir al proceso. A cambio:
 
