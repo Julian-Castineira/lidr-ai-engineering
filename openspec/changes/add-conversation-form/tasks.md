@@ -23,12 +23,12 @@ Un commit por grupo. Los tests de cada grupo se escriben antes que su código y 
 
 ## 3. Cliente de la interfaz
 
-- [ ] 3.1 Escribir en `tests/unit/ui/test_estimation_client.py`, con `httpx.MockTransport`, los tests de las tres operaciones (decisión 8) y comprobar que fallan:
+- [x] 3.1 Escribir en `tests/unit/ui/test_estimation_client.py`, con `httpx.MockTransport`, los tests de las tres operaciones (decisión 8) y comprobar que fallan:
   - crear sesión y leer estado, con sus fallos (servicio caído, 404, respuesta inesperada);
   - el turno envía un formulario multipart con `transcript`, los tres parámetros y cada fichero en `attachments` con su nombre y su contenido, y la cabecera `X-Request-ID`;
   - fragmentos y resultado final con `SessionEstimationResponse`;
   - fallos: evento `error`, stream cortado sin evento final, plazo total, 404 (`session_expired`), 409 (`session_busy`), 413 (`too_large`), 422 de campo y 422 de adjunto, que antepone el nombre del fichero señalado por su posición.
-- [ ] 3.2 Implementar las tres operaciones en `app/ui/estimation_client.py` y retirar `stream_estimate`, `STREAM_PATH` y sus tests. Verificación: los tests de 3.1 pasan, `uv run mypy app experiments streamlit_app.py` no da errores salvo los de `streamlit_app.py`, que se resuelven en el grupo 5, y el módulo sigue sin importar `app.services`.
+- [x] 3.2 Implementar las tres operaciones en `app/ui/estimation_client.py` y retirar `stream_estimate`, `STREAM_PATH` y sus tests. Verificación: los tests de 3.1 pasan, `uv run mypy app experiments streamlit_app.py` no da errores salvo los de `streamlit_app.py`, que se resuelven en el grupo 5, y el módulo sigue sin importar `app.services`.
 
 ## 4. Presentación segura del Markdown
 
