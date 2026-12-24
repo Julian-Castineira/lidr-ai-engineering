@@ -4,14 +4,14 @@ Un commit por grupo. Los tests de cada grupo se escriben antes que su código y 
 
 ## 1. Turno por fases y turno en streaming en el servicio
 
-- [ ] 1.1 Partir `run_turn` (`app/services/session_service.py`) en preparar, consultar y completar, sin cambiar su firma ni su comportamiento (decisión 2). Verificación: `uv run pytest tests/unit/test_session_service.py tests/unit/test_sessions_endpoint.py tests/unit/test_session_attachments_endpoint.py` pasa sin modificar ningún test.
-- [ ] 1.2 Escribir en `tests/unit/test_session_service.py` los tests del turno en streaming, con `FakeLiteLLM`, y comprobar que fallan:
+- [x] 1.1 Partir `run_turn` (`app/services/session_service.py`) en preparar, consultar y completar, sin cambiar su firma ni su comportamiento (decisión 2). Verificación: `uv run pytest tests/unit/test_session_service.py tests/unit/test_sessions_endpoint.py tests/unit/test_session_attachments_endpoint.py` pasa sin modificar ningún test.
+- [x] 1.2 Escribir en `tests/unit/test_session_service.py` los tests del turno en streaming, con `FakeLiteLLM`, y comprobar que fallan:
   - los fragmentos son los del proveedor y el cierre devuelve el mismo `TurnOutcome` que `run_turn` para la misma entrada (misma memoria, mismo `turn`, mismas consultas al LLM);
   - con adjuntos, el cierre hace las dos extracciones en el orden `message`, `attachments`;
   - un fallo del proveedor, antes o después del primer fragmento, devuelve el `QueryError` y deja la sesión como estaba, sin consulta de extracción;
   - dejar de consumir los fragmentos registra `estimation_cancelled` y no guarda nada ni en la sesión ni en la caché;
   - una estimación truncada se guarda.
-- [ ] 1.3 Implementar la función de stream gemela de `query_estimation` en `app/services/estimation_service.py` (la usa también `stream_estimate`) y el turno en streaming en `session_service.py`, y actualizar los docstrings de los dos módulos. Verificación: los tests de 1.2 pasan y `uv run pytest tests/unit/test_estimate_stream_endpoint.py` sigue en verde sin cambios.
+- [x] 1.3 Implementar la función de stream gemela de `query_estimation` en `app/services/estimation_service.py` (la usa también `stream_estimate`) y el turno en streaming en `session_service.py`, y actualizar los docstrings de los dos módulos. Verificación: los tests de 1.2 pasan y `uv run pytest tests/unit/test_estimate_stream_endpoint.py` sigue en verde sin cambios.
 
 ## 2. Reserva compartida y endpoint en streaming
 

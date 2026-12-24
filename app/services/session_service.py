@@ -5,6 +5,10 @@ sesión y mensaje nuevo) y, si la obtiene, extrae los hechos para actualizar la 
 consulta para el mensaje y, si el turno lleva adjuntos, otra para lo que estos aportan, que
 solo puede añadir. La sesión se modifica en un único punto, al final: un turno que falla la
 deja exactamente como estaba.
+
+`run_turn` devuelve la estimación completa y `stream_turn` la entrega por fragmentos. Los dos
+preparan el mismo prompt y terminan en el mismo guardado; solo cambia cómo se consulta la
+estimación.
 """
 
 from dataclasses import dataclass, field
@@ -14,7 +18,12 @@ import structlog
 from app.config import Settings, get_settings
 from app.prompts.loader import PromptLoader, render_session_prompt
 from app.schemas.session import ProjectMetadata, TurnRequest
-from app.services.estimation_service import EstimationOutcome, query_estimation
+from app.services.estimation_service import (
+    EstimationOutcome,
+    EstimationStream,
+    query_estimation,
+    stream_estimation,
+)
 from app.services.llm_gateway import LLMGateway
 from app.services.project_memory import (
     changed_fields,
@@ -24,7 +33,7 @@ from app.services.project_memory import (
     with_title_name,
 )
 from app.services.schemas import ChatMessage, QueryError
-from app.services.sessions import Session, SessionStore
+from app.services.sessions import Session, SessionState, SessionStore
 
 logger = structlog.get_logger(__name__)
 
@@ -38,6 +47,18 @@ class TurnOutcome:
     # Fuera del repr: son datos del usuario y no deben acabar en un registro.
     project_metadata: ProjectMetadata = field(repr=False)
     memory_updated: bool
+
+
+@dataclass(frozen=True)
+class _PreparedTurn:
+    """Lo que un turno fija antes de consultar: el estado del que parte y su prompt."""
+
+    version: str
+    before: SessionState
+    # Fuera del repr: el prompt lleva la memoria, el historial y el mensaje del usuario.
+    system: str = field(repr=False)
+    user: str = field(repr=False)
+    messages: list[ChatMessage] = field(repr=False)
 
 
 async def run_turn(
@@ -60,6 +81,118 @@ async def run_turn(
     historial refleja lo que el cliente ha recibido.
     """
     settings = settings or get_settings()
+    prepared = _prepare_turn(session, turn, settings, loader)
+    outcome = await query_estimation(
+        prepared.messages, system=prepared.system, version=prepared.version, gateway=gateway
+    )
+    if isinstance(outcome, QueryError):
+        return outcome
+    return await _complete_turn(
+        session,
+        turn,
+        prepared,
+        outcome,
+        store=store,
+        gateway=gateway,
+        settings=settings,
+        loader=loader,
+    )
+
+
+class TurnStream:
+    """Turno en streaming: los fragmentos de la estimación y, al agotarlos, su cierre.
+
+    `fragments` se itera una vez. `finish()` hace con la estimación terminada lo mismo que
+    `run_turn`: actualiza la memoria y guarda el turno, o devuelve el `QueryError` sin
+    tocar la sesión. Si los fragmentos no se han agotado (el cliente cortó), no hay
+    estimación que guardar y `finish()` devuelve un error sin consultar nada.
+    """
+
+    def __init__(
+        self,
+        session: Session,
+        turn: TurnRequest,
+        prepared: _PreparedTurn,
+        fragments: EstimationStream,
+        *,
+        store: SessionStore,
+        gateway: LLMGateway,
+        settings: Settings,
+        loader: PromptLoader | None,
+    ) -> None:
+        self._session = session
+        self._turn = turn
+        self._prepared = prepared
+        self._fragments = fragments
+        self._store = store
+        self._gateway = gateway
+        self._settings = settings
+        self._loader = loader
+        self._result: TurnOutcome | QueryError | None = None
+
+    @property
+    def fragments(self) -> EstimationStream:
+        return self._fragments
+
+    async def finish(self) -> TurnOutcome | QueryError:
+        """Cierra el turno. Llamarlo otra vez devuelve el mismo resultado sin repetir nada."""
+        if self._result is None:
+            self._result = await self._finish()
+        return self._result
+
+    async def _finish(self) -> TurnOutcome | QueryError:
+        outcome = self._fragments.outcome
+        if outcome is None:
+            return QueryError(error="El stream no terminó.", error_type="api")
+        if isinstance(outcome, QueryError):
+            return outcome
+        return await _complete_turn(
+            self._session,
+            self._turn,
+            self._prepared,
+            outcome,
+            store=self._store,
+            gateway=self._gateway,
+            settings=self._settings,
+            loader=self._loader,
+        )
+
+
+def stream_turn(
+    session: Session,
+    turn: TurnRequest,
+    *,
+    store: SessionStore,
+    gateway: LLMGateway,
+    settings: Settings | None = None,
+    loader: PromptLoader | None = None,
+) -> TurnStream:
+    """Como `run_turn`, pero en streaming: mismo prompt, misma clave de caché y mismo guardado.
+
+    Quien llama debe tener reservada la sesión hasta que `finish()` termine o se abandonen
+    los fragmentos.
+    """
+    settings = settings or get_settings()
+    prepared = _prepare_turn(session, turn, settings, loader)
+    fragments = stream_estimation(
+        prepared.messages, system=prepared.system, version=prepared.version, gateway=gateway
+    )
+    return TurnStream(
+        session,
+        turn,
+        prepared,
+        fragments,
+        store=store,
+        gateway=gateway,
+        settings=settings,
+        loader=loader,
+    )
+
+
+def _prepare_turn(
+    session: Session, turn: TurnRequest, settings: Settings, loader: PromptLoader | None
+) -> _PreparedTurn:
+    """Compone el prompt del turno con la memoria vigente y el historial de la sesión."""
     version = settings.session_prompt_version
     before = session.state()
     system, user = render_session_prompt(
@@ -72,19 +205,37 @@ async def run_turn(
         loader=loader,
     )
     new_message: ChatMessage = {"role": "user", "content": user}
-    outcome = await query_estimation(
-        [*session.messages(), new_message], system=system, version=version, gateway=gateway
+    return _PreparedTurn(
+        version=version,
+        before=before,
+        system=system,
+        user=user,
+        messages=[*session.messages(), new_message],
     )
-    if isinstance(outcome, QueryError):
-        return outcome
 
+
+async def _complete_turn(
+    session: Session,
+    turn: TurnRequest,
+    prepared: _PreparedTurn,
+    outcome: EstimationOutcome,
+    *,
+    store: SessionStore,
+    gateway: LLMGateway,
+    settings: Settings,
+    loader: PromptLoader | None,
+) -> TurnOutcome:
+    """Actualiza la memoria y guarda el turno de una estimación ya obtenida."""
+    before = prepared.before
     estimation = outcome.result.content
     memory = await _updated_memory(
         before.project_metadata, turn, estimation, gateway, settings, loader
     )
     changed = changed_fields(before.project_metadata, memory)
     # Único punto de guardado del turno: mensaje tal como se envió, estimación y memoria.
-    after = session.commit_turn(user_message=user, estimation=estimation, project_metadata=memory)
+    after = session.commit_turn(
+        user_message=prepared.user, estimation=estimation, project_metadata=memory
+    )
     store.save(session)
     logger.info(
         "session_turn_completed",

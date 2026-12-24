@@ -4,6 +4,8 @@ El prompt se compone con las plantillas Jinja2 versionadas (`app/prompts/loader.
 consulta pasa por la pasarela multiproveedor (caché, reintentos y respaldo). `estimate`
 devuelve la respuesta completa y `stream_estimate` la entrega por fragmentos; las dos usan el
 mismo prompt y la misma clave de caché y registran las mismas métricas, nunca el contenido.
+`query_estimation` y `stream_estimation` son esas dos formas de consultar con el prompt ya
+compuesto, que es como las usan los turnos de una sesión.
 """
 
 from collections.abc import Generator, Sequence
@@ -127,8 +129,20 @@ def stream_estimate(
     """Como `estimate`, pero en streaming: mismo prompt y misma clave de caché."""
     settings = settings or get_settings()
     system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
-    inner = gateway.stream([{"role": "user", "content": user}], system=system)
-    return EstimationStream(inner, version=version)
+    return stream_estimation(
+        [{"role": "user", "content": user}], system=system, version=version, gateway=gateway
+    )
+
+
+def stream_estimation(
+    messages: Sequence[ChatMessage],
+    *,
+    system: str,
+    version: str,
+    gateway: LLMGateway,
+) -> EstimationStream:
+    """Como `query_estimation`, pero en streaming: misma conversación y misma clave de caché."""
+    return EstimationStream(gateway.stream(messages, system=system), version=version)
 
 
 def _complete(

@@ -13,9 +13,16 @@ from app.services.cache import InMemoryCache, ResponseCache
 from app.services.llm_gateway import LLMGateway
 from app.services.project_memory import MemoryUpdate
 from app.services.schemas import QueryError
-from app.services.session_service import TurnOutcome, run_turn
+from app.services.session_service import TurnOutcome, run_turn, stream_turn
 from app.services.sessions import InMemorySessionStore, Session, build_session_store
-from tests.conftest import FakeLiteLLM, make_litellm_error, make_model_response
+from tests.conftest import (
+    ClosableLiteStream,
+    FakeLiteLLM,
+    LiteStream,
+    make_litellm_error,
+    make_model_response,
+    make_stream_chunks,
+)
 
 PRIMARY = "anthropic/claude-haiku-5-5"
 BACKUP = "gemini/gemini-3.5-flash-lite"
@@ -133,6 +140,24 @@ class Conversation:
             )
         finally:
             session.end_turn()
+
+    async def play_stream(
+        self, request: TurnRequest | None = None
+    ) -> tuple[list[str], TurnOutcome | QueryError]:
+        """Ejecuta un turno en streaming: sus fragmentos y lo que devuelve su cierre."""
+        assert self.session.try_begin_turn() is True
+        try:
+            stream = stream_turn(
+                self.session,
+                request or turn(),
+                store=self.store,
+                gateway=self.gateway,
+                settings=self.settings,
+            )
+            fragments = list(stream.fragments)
+            return fragments, await stream.finish()
+        finally:
+            self.session.end_turn()
 
     def sent(self, call: int) -> list[dict[str, str]]:
         messages: list[dict[str, str]] = self.fake.calls[call]["messages"]
@@ -732,3 +757,170 @@ def test_outcome_hides_the_memory_in_its_repr() -> None:
     assert "project_metadata" not in {
         field.name for field in TurnOutcome.__dataclass_fields__.values() if field.repr
     }
+
+
+# --- Turno en streaming ------------------------------------------------------------------------
+
+FRAGMENTS = [ESTIMATION[:40], ESTIMATION[40:120], ESTIMATION[120:]]
+
+
+def streamed(*fragments: str, **kwargs: Any) -> Any:
+    kwargs.setdefault("input_tokens", 4_000)
+    kwargs.setdefault("output_tokens", 1_000)
+    return make_stream_chunks(list(fragments or FRAGMENTS), **kwargs)
+
+
+@pytest.mark.anyio
+async def test_streamed_turn_yields_the_fragments_and_ends_like_a_plain_turn(
+    settings: Settings,
+) -> None:
+    plain = Conversation(settings, estimation(), extraction(**ATLAS_FACTS))
+    chat = Conversation(settings, streamed(), extraction(**ATLAS_FACTS))
+    expected = completed(await plain.play())
+
+    with capture_logs() as events:
+        fragments, result = await chat.play_stream()
+
+    outcome = completed(result)
+    assert fragments == FRAGMENTS
+    assert outcome.estimation.result.content == ESTIMATION
+    assert (outcome.estimation.prompt_version, outcome.estimation.finish_reason) == ("v4", "stop")
+    assert (outcome.turn, outcome.project_metadata, outcome.memory_updated) == (
+        expected.turn,
+        expected.project_metadata,
+        expected.memory_updated,
+    )
+    # Mismas consultas: la estimación, ahora en streaming, y después la extracción.
+    assert chat.fake.calls[0]["stream"] is True
+    assert [chat.sent(0), chat.sent(1)] == [plain.sent(0), plain.sent(1)]
+    assert len(chat.fake.calls) == 2
+    # Y la misma sesión al terminar.
+    assert chat.session.messages() == plain.session.messages()
+    assert chat.session.state().project_metadata == ATLAS
+    (estimated,) = named(events, "estimation_completed")
+    assert estimated["streaming"] is True
+    (saved,) = named(events, "session_turn_completed")
+    assert (saved["turn"], saved["memory_updated"]) == (1, True)
+
+
+@pytest.mark.anyio
+async def test_streamed_second_turn_carries_the_history(settings: Settings) -> None:
+    chat = Conversation(
+        settings,
+        streamed(),
+        extraction(**ATLAS_FACTS),
+        streamed(SECOND_ESTIMATION),
+        extraction(),
+    )
+    await chat.play_stream()
+
+    fragments, result = await chat.play_stream(turn("Seremos tres personas"))
+
+    assert (fragments, completed(result).turn) == ([SECOND_ESTIMATION], 2)
+    system, first_user, first_answer, new_user = chat.sent(2)
+    assert "- Nombre del proyecto: Atlas" in system["content"]
+    assert first_user == chat.sent(0)[1]
+    assert first_answer == {"role": "assistant", "content": ESTIMATION}
+    assert "Seremos tres personas" in new_user["content"]
+
+
+@pytest.mark.anyio
+async def test_streamed_turn_with_attachments_extracts_twice_in_order(
+    settings: Settings,
+) -> None:
+    chat = Conversation(
+        settings, streamed(), extraction(), extraction(technologies_added=["Laravel"])
+    )
+
+    with capture_logs() as events:
+        _, result = await chat.play_stream(turn(attachments=(PROPOSAL,)))
+
+    assert completed(result).project_metadata.mentioned_technologies == ["Laravel"]
+    assert PROPOSAL_BLOCK in chat.sent(0)[1]["content"]
+    assert [event["source"] for event in named(events, "session_memory_extracted")] == [
+        "message",
+        "attachments",
+    ]
+    assert len(chat.fake.calls) == 3
+
+
+@pytest.mark.parametrize(
+    ("broken", "delivered", "error_type"),
+    [
+        (make_litellm_error("400"), [], "bad_request"),
+        (
+            LiteStream(
+                make_stream_chunks(FRAGMENTS[:2], input_tokens=None)[:2],
+                error=make_litellm_error("connection"),
+            ),
+            FRAGMENTS[:2],
+            "connection",
+        ),
+    ],
+    ids=["antes_del_primer_fragmento", "a_mitad_del_stream"],
+)
+@pytest.mark.anyio
+async def test_streamed_turn_that_fails_leaves_the_session_untouched(
+    settings: Settings, broken: Any, delivered: list[str], error_type: str
+) -> None:
+    single_try = settings.model_copy(update={"max_retries": 0})
+    chat = Conversation(single_try, estimation(), extraction(**ATLAS_FACTS), broken)
+    await chat.play()
+    before = (chat.session.state(), chat.session.messages())
+    calls_before = len(chat.fake.calls)
+
+    with capture_logs() as events:
+        fragments, outcome = await chat.play_stream(turn("Seremos cuatro personas"))
+
+    assert fragments == delivered
+    assert isinstance(outcome, QueryError)
+    assert outcome.error_type == error_type
+    assert (chat.session.state(), chat.session.messages()) == before
+    # Sin estimación no se consulta la extracción.
+    assert all("response_format" not in call for call in chat.fake.calls[calls_before:])
+    (failed,) = named(events, "estimation_failed")
+    assert (failed["error_type"], failed["streaming"]) == (error_type, True)
+    assert named(events, "session_turn_completed") == []
+
+
+@pytest.mark.anyio
+async def test_abandoned_streamed_turn_is_cancelled_and_saves_nothing(
+    settings: Settings,
+) -> None:
+    provider = ClosableLiteStream(streamed())
+    chat = Conversation(settings, provider, streamed(), extraction(), cache=True)
+    stream = stream_turn(
+        chat.session, turn(), store=chat.store, gateway=chat.gateway, settings=settings
+    )
+
+    with capture_logs() as events:
+        fragments = iter(stream.fragments)
+        assert next(fragments) == FRAGMENTS[0]
+        fragments.close()  # type: ignore[attr-defined]
+        outcome = await stream.finish()
+
+    # El cierre de un stream que no ha terminado no guarda nada ni consulta la extracción.
+    assert isinstance(outcome, QueryError)
+    assert provider.closed
+    assert [e["event"] for e in events if e["event"].startswith("estimation_")] == [
+        "estimation_cancelled"
+    ]
+    assert named(events, "session_turn_completed") == []
+    assert (chat.session.state().turn_count, chat.session.messages()) == (0, [])
+    assert len(chat.fake.calls) == 1
+    # Tampoco quedó en la caché: el mismo turno vuelve a llamar al proveedor.
+    again, result = await chat.play_stream()
+    assert (again, completed(result).turn) == (FRAGMENTS, 1)
+    assert chat.fake.calls[1]["stream"] is True
+
+
+@pytest.mark.anyio
+async def test_truncated_streamed_estimation_is_saved(settings: Settings) -> None:
+    chat = Conversation(settings, streamed(finish_reason="length"), extraction())
+
+    _, result = await chat.play_stream()
+
+    outcome = completed(result)
+    assert outcome.estimation.finish_reason == "length"
+    assert chat.session.state().turn_count == 1
+    assert chat.session.messages()[-1] == {"role": "assistant", "content": ESTIMATION}
