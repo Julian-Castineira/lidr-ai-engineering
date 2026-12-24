@@ -1,7 +1,5 @@
 """Cliente HTTP de la interfaz contra un servicio simulado con `httpx.MockTransport`."""
 
-import email
-import email.policy
 import json
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
@@ -20,6 +18,7 @@ from app.ui.estimation_client import (
     EstimationFailure,
     EstimationSuccess,
 )
+from tests.http_forms import form_parts
 
 BASE_URL = "http://servicio.test:8000"
 SESSION_ID = "3f2a9c1e-5b7d-4e8a-9c1f-2d3e4f5a6b7c"
@@ -135,21 +134,6 @@ def run(
     )
     fragments = list(stream)
     return fragments, stream.outcome
-
-
-def form_parts(request: httpx.Request) -> list[tuple[str, str | None, str, bytes]]:
-    """Partes de un cuerpo multipart: campo, nombre de fichero, tipo y contenido."""
-    header = b"Content-Type: " + request.headers["content-type"].encode() + b"\r\n\r\n"
-    message = email.message_from_bytes(header + request.content, policy=email.policy.HTTP)
-    return [
-        (
-            str(part.get_param("name", header="content-disposition")),
-            part.get_filename(),
-            part.get_content_type(),
-            part.get_payload(decode=True),
-        )
-        for part in message.iter_parts()
-    ]
 
 
 def refused(request: httpx.Request) -> httpx.Response:

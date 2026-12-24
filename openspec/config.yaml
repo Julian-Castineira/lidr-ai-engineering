@@ -24,7 +24,10 @@ context: |
   estimación (conversación de varios turnos sobre un mismo proyecto): POST /api/v1/sessions,
   GET /api/v1/sessions/{session_id} y POST /api/v1/sessions/{session_id}/estimate (formulario
   multipart/form-data con transcript, los tres parámetros y un campo opcional attachments con
-  ficheros PDF o .docx), con las plantillas estimation/v4 (SESSION_PROMPT_VERSION, validada
+  ficheros PDF o .docx), más su variante en streaming .../estimate/stream (Server-Sent Events
+  delta y al final done o error; los errores HTTP salen antes de abrir el stream, la reserva
+  del turno es una dependencia compartida, reserved_turn, y si el cliente corta, el turno se
+  guarda solo si la estimación había terminado), con las plantillas estimation/v4 (SESSION_PROMPT_VERSION, validada
   al arrancar: debe usar la memoria del proyecto y, si se admiten adjuntos, su bloque) y
   project_memory/v1 (extracción de la memoria). Estado en la memoria del proceso
   (app/services/sessions.py, tras el protocolo SessionStore: un solo worker, caducidad
@@ -47,9 +50,12 @@ context: |
   la ruta), 400 si no es un formulario legible, 404 session_not_found, 422 de validación
   (incluidos los de adjuntos, attachment_*, con un solo error y la posición del fichero en
   lugar de su nombre) y 409 session_busy. Interfaz en
-  streamlit_app.py (raíz): formulario que llama por HTTP al endpoint en streaming con el
-  cliente httpx de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S),
-  sin importar app.services ni API keys. experiments/ para scripts
+  streamlit_app.py (raíz): conversación por turnos sobre una sesión del servicio (la crea al
+  abrirse y envía cada turno al endpoint en streaming, con sus adjuntos), con el cliente httpx
+  de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S), el estado de
+  la conversación en app/ui/conversation.py (sin Streamlit; detecta si el servicio ha
+  guardado un turno que la interfaz no ha recibido entero) y app/ui/markdown.py, que deja sin
+  efecto las imágenes del Markdown de la estimación; sin importar app.services ni API keys. experiments/ para scripts
   de experimentación; memoria de cada entrega en docs/sesiones/sesion-NN.md; ejercicios
   independientes en ejercicios/sesion-NN/.
   Stack y versiones: Python 3.11+ (3.12 en .python-version) gestionado con uv

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Interfaz web de formulario del estimador: permite pegar la transcripción de una reunión, elegir el tipo de proyecto, el nivel de detalle y el formato de salida, y obtener la estimación del servicio HTTP con sus métricas, sin herramientas HTTP ni API keys en el navegador.
+Interfaz web del estimador: una conversación por turnos sobre un mismo proyecto. Permite pegar la transcripción de una reunión, adjuntar documentos, elegir el tipo de proyecto, el nivel de detalle y el formato de salida, afinar la estimación en turnos sucesivos y ver la memoria del proyecto y las métricas de cada turno, a través del servicio HTTP y sin herramientas HTTP ni API keys en el navegador.
 
 ## Requirements
 

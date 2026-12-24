@@ -32,11 +32,12 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Plantillas Jinja2 versionadas (<caso>/vN/*.j2) y su loader
 │   ├── services/          # Lógica: pasarela LiteLLM con fallback, caché, sesiones, memoria del proyecto, adjuntos (attachments.py) y cliente del SDK
-│   └── ui/                # Cliente HTTP (httpx, SSE) de la interfaz contra el servicio
-├── streamlit_app.py       # Interfaz del estimador (Streamlit): formulario sobre la API
+│   └── ui/                # Lo que usa la interfaz: cliente HTTP (httpx, SSE), estado de la conversación y Markdown sin imágenes
+├── streamlit_app.py       # Interfaz del estimador (Streamlit): conversación por turnos sobre la API
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
 │   ├── documents.py       # PDF y Word de prueba, generados en memoria en cada test
+│   ├── http_forms.py      # Lectura de los formularios multipart que envía la interfaz
 │   ├── session_api.py     # Cliente de pruebas de los endpoints de sesión
 │   ├── sse.py             # Lectura de eventos SSE en los tests
 │   ├── unit/              # Tests sin red ni API key (LLM simulado)
@@ -495,7 +496,7 @@ Los registros son eventos estructurados ([structlog](https://www.structlog.org/)
 - **Formato:** con `APP_ENV=development` salen en consola de forma legible; en `test` y `production`, una línea JSON por evento. `LOG_FORMAT` (`auto`, `console` o `json`) lo fuerza.
 - **Terceros:** los registros de uvicorn, LiteLLM y httpx salen con el mismo formato. La excepción son las dos líneas que uvicorn escribe antes de arrancar la aplicación. Los de los SDK y LiteLLM nunca bajan de WARNING, porque en DEBUG incluirían el cuerpo de las peticiones. Los del analizador de formularios (`python_multipart`) solo pasan desde ERROR: sus avisos citan bytes del cuerpo recibido. Los de `pypdf` no pasan nunca, tampoco sus errores: todos citan valores del documento que analiza, y lo que hace falta para operar lo dice `session_attachments_rejected`.
 
-**Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) y no repite un identificador con forma de UUID de su propia URL; si no, se genera uno. La interfaz de Streamlit envía uno nuevo con cada estimación y lo muestra en la barra lateral.
+**Identificador de petición:** cada petición HTTP lleva un `request_id`, que aparece en todos sus eventos y se devuelve en la cabecera `X-Request-ID`. Se toma el de la petición si es válido (hasta 64 caracteres alfanuméricos, `-`, `_` o `.`) y no repite un identificador con forma de UUID de su propia URL; si no, se genera uno. La interfaz de Streamlit envía uno nuevo con cada turno y lo muestra en la barra lateral.
 
 **Identificador de sesión:** en los endpoints de sesión, todos los eventos de la petición llevan además el campo `session`, con los 8 primeros caracteres del identificador. Lo añade el mismo middleware que el `request_id`, a partir de la ruta, así que también lo lleva una petición rechazada antes de llegar al endpoint. Al crear la sesión, cuya ruta aún no lleva identificador, lo vincula el propio endpoint. El identificador completo es la credencial de la sesión y el servicio no lo registra: cualquier ruta `/sessions/<id>` que aparezca en un registro, como la línea de acceso de uvicorn, se recorta a esos 8 caracteres, esté en el campo que esté. En los registros de uvicorn se recorta además todo identificador con forma de UUID de la URL, para que una ruta mal escrita o un parámetro de más (`?session_id=…`) no lo dejen escrito. Queda un caso que solo puede evitar el cliente: si envía el identificador de una sesión como `X-Request-ID` de una petición cuya URL no lo lleva, se registra como `request_id`.
 
@@ -532,13 +533,27 @@ jq -c 'select(.request_id == "demo-1") | {event, provider, model, latency_ms, co
 La interfaz es un cliente más de la API: necesita el servicio levantado.
 
 ```bash
-uv run uvicorn app.main:app                   # terminal 1: el servicio
+uv run uvicorn app.main:app                   # terminal 1: el servicio, con un solo worker
 uv run streamlit run streamlit_app.py         # terminal 2: abre http://localhost:8501
 ```
 
-Pega la transcripción, elige el tipo de proyecto, el nivel de detalle y el formato de salida, y pulsa «Estimar». El formulario llama a `POST /api/v1/estimate/stream` y la estimación se pinta a medida que llega. La barra lateral muestra las métricas de la última estimación: proveedor, modelo, uso de respaldo o de la caché, versión del prompt, motivo de finalización, tokens, latencia, coste y el `Request ID` para buscarla en los registros del servicio.
+Es una conversación sobre un mismo proyecto. Al abrirse crea una sesión en el servicio (`POST /api/v1/sessions`) y cada envío es un turno de esa sesión (`POST /api/v1/sessions/{session_id}/estimate/stream`): el mensaje, los adjuntos PDF o Word que quieras y el tipo de proyecto, el nivel de detalle y el formato de salida, que puedes cambiar de un turno a otro. En el primer mensaje va la transcripción de la reunión; en los siguientes, lo que quieras cambiar o añadir («Seremos tres personas», «Ya no usamos Rails»). La estimación se pinta a medida que llega y, cuando el servicio completa el turno, pasa a la conversación: el mensaje y los adjuntos del formulario se vacían y los selectores conservan su valor. Si el turno falla, la conversación no cambia y el formulario conserva lo escrito.
 
-La interfaz no importa la pasarela ni necesita API keys. Se configura con `ESTIMATION_API_URL` (por defecto `http://127.0.0.1:8000`) y `ESTIMATION_API_TIMEOUT_S` (180 s por estimación completa). Si el servicio no responde, la interfaz dice cómo levantarlo; si se agota el plazo, corta la conexión y el servicio abandona la llamada al proveedor. Cada estimación cuesta unos 0,001 USD con Haiku.
+La barra lateral muestra:
+
+- **Conversación:** los 8 primeros caracteres del identificador de la sesión (nunca completo, porque es su credencial) y el botón «Nueva conversación», que empieza otra sesión con la pantalla vacía y conserva lo escrito en el formulario.
+- **Memoria del proyecto:** lo que el servicio recuerda tras cada turno (nombre, equipo, tecnologías, alcance, restricciones y opciones descartadas). Es la forma de ver qué hechos lleva el modelo de un turno al siguiente.
+- **Última estimación:** número de turno, proveedor, modelo, uso de respaldo o de la caché, versión del prompt, motivo de finalización, tokens, latencia, coste y el `Request ID` para buscar el turno en los registros del servicio.
+
+Qué pasa cuando algo se pierde:
+
+- **Al recargar la página** se pierde la conversación mostrada, que vive en el estado de Streamlit, y se crea otra sesión. La anterior sigue en el servicio hasta que caduca, pero la interfaz ya no la conoce.
+- **Al reiniciar el servicio** se pierden sus sesiones. El siguiente envío recibe un 404: la interfaz lo dice y pide pulsar «Nueva conversación». Los turnos ya mostrados siguen en pantalla y el mensaje queda en el formulario para reenviarlo.
+- **Si un envío no termina** (el servicio falla a mitad, se agota el plazo o se detiene la ejecución), la interfaz consulta el estado de la sesión. Si el servicio ha guardado ese turno, avisa de que la conversación mostrada ya no coincide con la suya y recomienda empezar otra: el estado de la sesión no devuelve el contenido de los turnos, así que el que falta no se puede recuperar.
+
+**Presentación segura:** el texto que no escribe la interfaz se muestra sin interpretarlo. El mensaje del usuario, los nombres de los adjuntos y los valores de la memoria van como texto. La estimación va como Markdown sin HTML y sin imágenes: cada `![` se muestra tal cual. Con adjuntos, un tercero puede escribir parte de lo que lee el modelo, y una imagen cuya URL llevara datos de la conversación los enviaría a ese tercero en cuanto se pintara, sin ningún clic. Los enlaces se conservan, porque exigen un clic. De un adjunto, la interfaz solo guarda el nombre.
+
+La interfaz no importa la pasarela ni necesita API keys, y no valida tamaños ni tipos: las reglas son del servicio, y un adjunto rechazado se muestra con su nombre. Se configura con `ESTIMATION_API_URL` (por defecto `http://127.0.0.1:8000`) y `ESTIMATION_API_TIMEOUT_S` (180 s por turno completo). Si el servicio no responde, la interfaz dice cómo levantarlo; si se agota el plazo, corta la conexión y el servicio abandona la llamada al proveedor.
 
 La memoria de cada entrega indica cómo probar lo añadido en esa sesión.
 

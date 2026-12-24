@@ -95,6 +95,11 @@ Cuando un envío no termina con el evento final del servicio, la interfaz SHALL 
 - **WHEN** la interfaz vuelve a pintarse
 - **THEN** se muestra el aviso de que el servicio ha registrado un turno que no se ha recibido entero
 
+#### Scenario: Turno que se salta un número
+- **GIVEN** una conversación sin turnos mostrados
+- **WHEN** el servicio completa un turno cuyo evento final lleva `turn` 2
+- **THEN** el turno se añade a la conversación y se muestra el aviso de que el servicio ha registrado un turno que no se ha recibido entero
+
 ## MODIFIED Requirements
 
 ### Requirement: Formulario de estimación

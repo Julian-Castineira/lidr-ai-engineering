@@ -134,7 +134,7 @@ Alternativas descartadas:
 
 ### 9. Interfaz: estado, disposición y reinicio del formulario
 
-Estado en `st.session_state`: la sesión, los turnos completados (mensaje, nombres de los adjuntos y respuesta), la memoria, el último resultado, el último número de turno conocido del servicio, si hay un envío pendiente, si la conversación está desfasada y una generación del formulario.
+Estado en `st.session_state`: la sesión, los turnos completados (mensaje, nombres de los adjuntos y respuesta), la memoria, el último resultado, el último número de turno conocido del servicio, si hay un envío pendiente, si la conversación está desfasada y una generación del formulario. Todo salvo la generación vive en un objeto `Conversation` de `app/ui/conversation.py`, con sus transiciones (abrir, enviar, completar, fallar y resincronizar) como métodos: el script solo pinta, y las transiciones se prueban sin Streamlit. La generación va aparte porque sobrevive a «Nueva conversación», que sustituye el objeto y conserva lo escrito en el formulario.
 
 Disposición, en el orden del script: título; conversación con `st.chat_message`; un contenedor vacío donde se pinta el turno en curso; el formulario; y, al final, el panel lateral, para que refleje el turno recién terminado.
 
@@ -172,6 +172,7 @@ La decisión 4 deja un caso en el que el servicio guarda un turno y la interfaz 
 - Antes de enviar, la interfaz marca el envío como pendiente; lo desmarca al procesar su resultado.
 - Si un envío no termina con `done`, o si al empezar una ejecución hay uno pendiente, consulta el estado de la sesión, que no llama al LLM.
 - Si `turn_count` es mayor que el último conocido, muestra un aviso fijo de que la conversación ya no coincide con la del servicio, recomienda «Nueva conversación» y actualiza la memoria mostrada. Si la consulta falla, se muestra solo el error del envío.
+- La consulta puede llegar antes de que el servicio guarde el turno: tras un corte, la fase de completar sigue hasta el final (decisión 4), y el turno pendiente puede ser el de otra pestaña (409). Por eso la interfaz compara además el número de turno de cada evento final con el último conocido: si se salta alguno, muestra el mismo aviso.
 
 Alternativas descartadas:
 
