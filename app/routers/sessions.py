@@ -18,16 +18,22 @@ Un turno devuelve el primer error de esta lista:
 8. 422: el número de adjuntos y, por cada uno en orden, vacío, tamaño y extensión (el extractor,
    sin leer ningún fichero ni esperar turno).
 9. 422: la firma de todos los ficheros y, después, su extracción en orden.
-10. 409: la sesión ya tiene un turno en curso. Va al final, en el endpoint, para que la
-    validación no reserve el turno.
+10. 409: la sesión ya tiene un turno en curso. Va al final (`reserved_turn`, que depende de
+    la sesión y del turno validado), para que la validación no reserve el turno.
 
 Los rechazos de adjuntos tienen el formato de la validación de FastAPI, con un único error y sin
 el campo `input`: ni el nombre ni el contenido de un fichero vuelven en la respuesta.
+
+El turno en streaming hace las mismas comprobaciones, en el mismo orden y antes de abrir el
+stream. Una vez abierto, un fallo del LLM ya no es un código HTTP: es un evento `error`.
 """
 
 import uuid
+from collections.abc import AsyncIterable, AsyncIterator
+from contextlib import ExitStack, closing
 from typing import Annotated, Any, Literal
 
+import anyio
 import structlog
 from fastapi import (
     APIRouter,
@@ -41,12 +47,21 @@ from fastapi import (
     status,
 )
 from fastapi.exceptions import RequestValidationError
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from starlette.concurrency import iterate_in_threadpool
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.config import MAX_TURN_BODY_BYTES, Settings, get_settings
 from app.logging_config import bind_session
 from app.prompts.loader import PromptLoader, get_prompt_loader
-from app.routers.estimations import ERROR_RESPONSES, get_llm_gateway, http_error, to_response
+from app.routers.estimations import (
+    ERROR_RESPONSES,
+    error_detail,
+    get_llm_gateway,
+    http_error,
+    stream_closer,
+    to_response,
+)
 from app.schemas.estimation import (
     MIN_TRANSCRIPTION_CHARS,
     DetailLevel,
@@ -71,7 +86,7 @@ from app.services.attachments import (
 )
 from app.services.llm_gateway import LLMGateway
 from app.services.schemas import QueryError
-from app.services.session_service import TurnOutcome, run_turn
+from app.services.session_service import TurnOutcome, run_turn, stream_turn
 from app.services.sessions import Session, SessionStore
 
 logger = structlog.get_logger(__name__)
@@ -118,6 +133,13 @@ TURN_RESPONSES: dict[int | str, dict[str, Any]] = {
             "y el formato del cuerpo de esta respuesta no forma parte del contrato."
         )
     },
+}
+
+# El turno en streaming comparte las comprobaciones previas, pero no los fallos del LLM: con el
+# stream abierto, la respuesta ya es un 200 y el fallo viaja en un evento `error`.
+STREAM_TURN_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **{code: TURN_RESPONSES[code] for code in (400, 404, 409, 413)},
+    422: {"description": "Turno o adjunto inválido (antes de abrir el stream)."},
 }
 
 # Rechazos de adjuntos que no vienen del extractor: los detecta el propio router.
@@ -415,6 +437,51 @@ async def validated_turn(
     )
 
 
+class TurnReservation:
+    """Turno validado de una sesión que ha quedado reservada para él. Se libera una sola vez.
+
+    `Session.end_turn()` no se puede llamar dos veces. El endpoint libera en cuanto el turno
+    termina y la dependencia que entrega la reserva vuelve a intentarlo al salir, por si el
+    endpoint no llegó a hacerlo.
+    """
+
+    def __init__(self, session: Session, turn: TurnRequest) -> None:
+        self.turn = turn
+        self._session = session
+        self._held = True
+
+    def release(self) -> None:
+        if self._held:
+            self._held = False
+            self._session.end_turn()
+
+
+async def reserved_turn(
+    session: Annotated[Session, Depends(current_session)],
+    turn: Annotated[TurnRequest, Depends(validated_turn)],
+) -> AsyncIterator[TurnReservation]:
+    """Reserva el turno de la sesión, o responde 409 si ya tiene uno en curso.
+
+    Un turno a la vez por sesión, sin esperar: dos turnos simultáneos de una conversación son
+    casi siempre un doble envío, y encolarlos duplicaría el mensaje. Depende del turno validado
+    para que un turno inválido no reserve nada: el 409 es la última comprobación.
+
+    Entrega también el turno, y los endpoints lo toman de aquí en lugar de declarar
+    `validated_turn` por su cuenta: con la dependencia dos veces en el árbol, FastAPI repetiría
+    en el 422 los errores de los campos del formulario, que no se cachean.
+
+    La salida de la dependencia es la red de seguridad: libera si el endpoint no lo hizo (un
+    error inesperado, o un cliente que corta un stream).
+    """
+    if not session.try_begin_turn():
+        raise session_error("session_busy")
+    reservation = TurnReservation(session, turn)
+    try:
+        yield reservation
+    finally:
+        reservation.release()
+
+
 def _state_response(session: Session) -> SessionStateResponse:
     state = session.state()
     return SessionStateResponse(
@@ -507,22 +574,72 @@ async def read_session(
 )
 async def create_session_estimation(
     session: Annotated[Session, Depends(current_session)],
-    turn: Annotated[TurnRequest, Depends(validated_turn)],
+    reservation: Annotated[TurnReservation, Depends(reserved_turn)],
     store: Annotated[SessionStore, Depends(get_session_store)],
     gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
     settings: Annotated[Settings, Depends(get_settings)],
     loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
 ) -> SessionEstimationResponse:
-    # Un turno a la vez por sesión, sin esperar: dos turnos simultáneos de una conversación son
-    # casi siempre un doble envío, y encolarlos duplicaría el mensaje.
-    if not session.try_begin_turn():
-        raise session_error("session_busy")
+    turn = reservation.turn
     try:
         outcome = await run_turn(
             session, turn, store=store, gateway=gateway, settings=settings, loader=loader
         )
     finally:
-        session.end_turn()
+        # Antes de responder: el cliente puede enviar el turno siguiente nada más recibir este.
+        reservation.release()
     if isinstance(outcome, QueryError):
         raise http_error(outcome)
     return _turn_response(session, turn, outcome)
+
+
+@router.post(
+    "/sessions/{session_id}/estimate/stream",
+    response_class=EventSourceResponse,
+    responses=STREAM_TURN_RESPONSES,
+    dependencies=[Depends(require_form)],
+    max_body_size=MAX_TURN_BODY_BYTES,
+    summary="Envía un mensaje a la sesión y devuelve la estimación en streaming (SSE)",
+    description=(
+        "Mismo formulario, mismo prompt y mismas comprobaciones que "
+        "`POST /api/v1/sessions/{session_id}/estimate`: los errores 400, 404, 409, 413 y 422 "
+        "salen antes de abrir el stream. Emite un evento `delta` por fragmento de texto (JSON) "
+        "y termina con `done`, que lleva la misma respuesta que el turno sin streaming, o con "
+        "`error` (`error_type` y `message`) si el LLM falla o declina; en ese caso la sesión "
+        "no cambia. La memoria se actualiza y el turno se guarda después del último `delta` y "
+        "antes de `done`, y la sesión queda libre para el turno siguiente antes de emitirlo. "
+        "Si el cliente corta la conexión antes de que termine la estimación, el turno no se "
+        "guarda; si corta con la estimación ya completa, se guarda igualmente."
+    ),
+)
+async def stream_session_estimation(
+    session: Annotated[Session, Depends(current_session)],
+    # La reserva se declara antes que `stream_closer`: las dependencias salen en orden inverso,
+    # así que al cortar el cliente la llamada al proveedor se cierra antes de liberar la sesión.
+    reservation: Annotated[TurnReservation, Depends(reserved_turn)],
+    store: Annotated[SessionStore, Depends(get_session_store)],
+    gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    loader: Annotated[PromptLoader, Depends(get_prompt_loader)],
+    closer: Annotated[ExitStack, Depends(stream_closer)],
+) -> AsyncIterable[ServerSentEvent]:
+    # Generador asíncrono: los fragmentos, que la pasarela produce de forma síncrona, se leen en
+    # el threadpool, y el cierre del turno, que es asíncrono, se espera aquí.
+    turn = reservation.turn
+    stream = stream_turn(
+        session, turn, store=store, gateway=gateway, settings=settings, loader=loader
+    )
+    # Si el cliente corta, el cierre abandona la llamada al proveedor y registra la cancelación.
+    fragments = closer.enter_context(closing(iter(stream.fragments)))
+    async for fragment in iterate_in_threadpool(fragments):
+        yield ServerSentEvent(event="delta", data=fragment)
+    # La estimación ha terminado y el cliente ya la tiene entera: el turno se guarda aunque
+    # corte ahora, como en el turno sin streaming. Dentro del escudo no se emite nada.
+    with anyio.CancelScope(shield=True):
+        outcome = await stream.finish()
+    # Antes de `done`: el cliente puede enviar el turno siguiente nada más recibirlo.
+    reservation.release()
+    if isinstance(outcome, QueryError):
+        yield ServerSentEvent(event="error", data=error_detail(outcome))
+    else:
+        yield ServerSentEvent(event="done", data=_turn_response(session, turn, outcome))

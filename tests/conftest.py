@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack
@@ -339,6 +340,36 @@ class ClosableLiteStream:
         self.closed = True
 
 
+class GatedLiteStream:
+    """Stream de LiteLLM que entrega el primer chunk y retiene el resto hasta `release()`.
+
+    Deja un stream abierto a medias sin depender del reloj, para probar qué ocurre mientras
+    tanto. La espera tiene un tope: un test roto falla en lugar de colgar el hilo que itera.
+    """
+
+    def __init__(self, chunks: list[ModelResponseStream], *, timeout_s: float = 10.0) -> None:
+        self._chunks = iter(chunks)
+        self._timeout_s = timeout_s
+        self._gate = threading.Event()
+        self._first = True
+
+    def __iter__(self) -> "GatedLiteStream":
+        return self
+
+    def __next__(self) -> ModelResponseStream:
+        if self._first:
+            self._first = False
+        elif not self._gate.wait(self._timeout_s):
+            raise AssertionError("GatedLiteStream: nadie liberó el stream")
+        return next(self._chunks)
+
+    def release(self) -> None:
+        self._gate.set()
+
+    def close(self) -> None:
+        self._gate.set()
+
+
 _LITELLM_REQUEST = httpx.Request("POST", "https://llm.invalid/v1/chat")
 
 
@@ -396,6 +427,7 @@ LiteScript = (
     ModelResponse
     | LiteStream
     | ClosableLiteStream
+    | GatedLiteStream
     | list[ModelResponseStream]
     | Exception
     | HeldCall
@@ -504,9 +536,10 @@ async def serve(settings: Settings, anyio_backend: str) -> AsyncIterator[Callabl
             config: Settings | None = None,
             store: Any = None,
             extractor: Any = None,
+            middleware: bool = False,
         ) -> Any:
             fake = FakeLiteLLM({PRIMARY: list(responses), BACKUP: list(backup)})
-            api = Api(config or settings, fake, store, extractor)
+            api = Api(config or settings, fake, store, extractor, middleware=middleware)
             stack.push_async_callback(api.client.aclose)
             return api
 

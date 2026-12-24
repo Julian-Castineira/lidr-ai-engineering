@@ -63,6 +63,8 @@ El 409 tiene que salir antes de abrir el stream, y en un endpoint generador el c
 
 La dependencia entrega una reserva que se libera una sola vez (`end_turn()` no es idempotente). Los dos endpoints la liberan de forma explícita en cuanto el turno termina, y la salida de la dependencia queda como red: libera solo si nadie lo ha hecho.
 
+La reserva entrega también el turno validado, y los endpoints lo toman de ella en lugar de declarar `validated_turn` por su cuenta. Visto al implementar: con esa dependencia dos veces en el árbol, FastAPI repite en el 422 los errores de los campos del formulario, porque una dependencia que termina con errores de validación no se cachea y se resuelve otra vez.
+
 Por qué liberar antes de `done` y antes de responder: FastAPI ejecuta la salida de una dependencia con `yield` después de enviar la respuesta. Un cliente que encadenase otro turno nada más recibir `done` podría encontrarse un 409 espurio.
 
 Alternativas descartadas:
@@ -91,6 +93,10 @@ Alternativas descartadas:
 ### 5. Orden de cierre: primero el stream del proveedor, después la sesión
 
 El endpoint reutiliza `stream_closer`. La reserva se declara antes que el cierre, así que, al salir en orden inverso, la llamada al proveedor se abandona antes de que la sesión quede libre. Un turno nuevo no puede empezar mientras el anterior sigue consumiendo al proveedor. El experimento confirma ese orden.
+
+Cuándo se atiende el corte: cada fragmento se lee en un hilo del threadpool, y un hilo no se puede interrumpir. La cancelación espera a que esa lectura vuelva, es decir, a que el proveedor entregue el siguiente fragmento o venza su plazo (`TIMEOUT_S`, 60 s por defecto). Lo normal son milisegundos, lo que separa dos fragmentos. Hasta entonces la sesión sigue reservada, y un reenvío inmediato recibe 409: la interfaz lo presenta como sesión ocupada y el usuario reintenta. Es el mismo retraso que ya tiene el endpoint sin sesión al abandonar la llamada; aquí se nota además en la reserva.
+
+Alternativa descartada: abandonar el hilo al cancelar (`abandon_on_cancel`). El generador de la pasarela seguiría ejecutándose en ese hilo mientras `stream_closer` intenta cerrarlo desde otro, y la sesión quedaría libre con la llamada anterior todavía abierta, que es lo que esta decisión evita.
 
 Alternativa descartada: cerrar el stream en un `finally` del generador. No se ejecuta cuando FastAPI abandona el generador sin cerrarlo, que es el motivo por el que existe `stream_closer`.
 

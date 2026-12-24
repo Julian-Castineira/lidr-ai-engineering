@@ -95,7 +95,7 @@ Las comprobaciones previas a la consulta al LLM (tamaño del cuerpo, formulario,
 - **THEN** el stream termina con `done` con `turn` 2 y el historial contiene ese mensaje una sola vez
 
 ### Requirement: Corte del cliente en un turno en streaming
-Si el cliente cierra la conexión antes de que termine la estimación, el servicio SHALL dejar de consumir la respuesta del proveedor, no guardar el turno ni la estimación en la caché, registrar `estimation_cancelled` y dejar libre la sesión. Si el corte llega con la estimación ya completa, el turno SHALL guardarse igualmente, con su memoria, como en el turno sin streaming.
+Si el cliente cierra la conexión antes de que termine la estimación, el servicio SHALL dejar de consumir la respuesta del proveedor, no guardar el turno ni la estimación en la caché, registrar `estimation_cancelled` y dejar libre la sesión. El corte se atiende cuando el proveedor entrega el fragmento que se esperaba o vence su plazo; hasta entonces la sesión sigue ocupada. Si llega con la estimación ya completa, el turno SHALL guardarse igualmente, con su memoria.
 
 #### Scenario: Corte durante los fragmentos
 - **GIVEN** una sesión con un turno completado y un segundo turno en streaming en curso
@@ -107,6 +107,12 @@ Si el cliente cierra la conexión antes de que termine la estimación, el servic
 - **GIVEN** una sesión cuyo último turno en streaming se cortó
 - **WHEN** se le envía otro turno
 - **THEN** se procesa con normalidad y no responde 409
+
+#### Scenario: Corte a la espera del proveedor
+- **GIVEN** un turno en streaming cortado mientras el proveedor no entrega el siguiente fragmento
+- **WHEN** llega otro turno para la misma sesión antes de que el proveedor lo entregue
+- **THEN** la respuesta es 409 con `error_type` `session_busy`
+- **AND** en cuanto el proveedor entrega ese fragmento, la sesión queda libre y admite otro turno
 
 #### Scenario: Corte con la estimación ya completa
 - **GIVEN** un turno en streaming cuya estimación ha terminado y cuya extracción de memoria está en curso

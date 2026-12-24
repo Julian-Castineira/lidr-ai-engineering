@@ -38,6 +38,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 ├── tests/
 │   ├── documents.py       # PDF y Word de prueba, generados en memoria en cada test
 │   ├── session_api.py     # Cliente de pruebas de los endpoints de sesión
+│   ├── sse.py             # Lectura de eventos SSE en los tests
 │   ├── unit/              # Tests sin red ni API key (LLM simulado)
 │   └── live/              # Pruebas contra la API real (opt-in, con coste)
 ├── docs/
@@ -136,6 +137,7 @@ Una sesión es una conversación sobre un mismo proyecto. El primer mensaje es l
 | `POST /api/v1/sessions` | 201 `{session_id, turn_count, history_turns, max_turns, project_metadata}`; no lleva cuerpo ni llama al modelo |
 | `GET /api/v1/sessions/{session_id}` | El mismo estado: contadores y memoria del proyecto, nunca el texto de la conversación |
 | `POST /api/v1/sessions/{session_id}/estimate` | La respuesta de `POST /api/v1/estimate` más `{session_id, turn, project_metadata, memory_updated, attachments}` |
+| `POST /api/v1/sessions/{session_id}/estimate/stream` | `text/event-stream`: eventos `delta` y, al final, `done` (la respuesta anterior) o `error` (apartado «Turno en streaming») |
 
 El turno es un formulario `multipart/form-data` (y no JSON, para poder admitir ficheros adjuntos) con cuatro campos obligatorios: `transcript`, que es el mensaje, y los tres parámetros de `POST /api/v1/estimate`, que viajan en cada turno y pueden cambiar de uno a otro. Admite además un campo opcional, `attachments`, con los documentos PDF o Word del turno (apartado «Adjuntos»).
 
@@ -298,6 +300,42 @@ El texto extraído se guarda en el historial con su turno, mientras quepa en la 
 
 Limitación conocida: un hilo de Python no se puede interrumpir desde fuera, así que el plazo es cooperativo. Un tramo de la biblioteca que no llama a ninguna función (descomprimir un flujo, por ejemplo) no se corta hasta que termina, y el exceso sobre el plazo es lo que dure ese tramo. El peor caso medido con ficheros construidos a propósito es de 4,4 s y unos 160 MiB por extracción. Vigilar el plazo encarece además la extracción entre 1,4 y 6,3 veces (un documento que cabe en el presupuesto tarda menos de 0,5 s). Es asumible para un servicio local; si se expusiera a terceros, el paso siguiente es extraer en un proceso aparte, el único que admite un límite duro de tiempo y de memoria.
 
+**Turno en streaming.** `POST /api/v1/sessions/{session_id}/estimate/stream` recibe el mismo formulario, adjuntos incluidos, y compone el mismo prompt que el turno sin streaming, con el que comparte la caché. Responde con Server-Sent Events:
+
+```bash
+# -N muestra los eventos según llegan
+curl -N -s -X POST "http://127.0.0.1:8000/api/v1/sessions/$SESSION_ID/estimate/stream" \
+  --form-string "transcript=Seremos tres personas y el plazo es de dos meses." \
+  --form-string "project_type=web_saas" \
+  --form-string "detail_level=medium" \
+  --form-string "output_format=line_items"
+```
+
+```text
+event: delta
+data: "## Estimación: Atlas\n\n"
+
+event: delta
+data: "| Tarea | Rol | Horas | Coste (EUR) |\n"
+
+event: done
+data: {"estimation": "## Estimación: Atlas\n\n…", "turn": 3, "project_metadata": {…}, "memory_updated": true, "attachments": [], …}
+```
+
+- `delta`: un fragmento de texto, como cadena JSON. La concatenación de todos es la `estimation` de `done`.
+- `done`: la misma respuesta que el turno sin streaming. Llega después de actualizar la memoria y guardar el turno, es decir, lo que tarde la extracción tras el último `delta`. Cuando llega, la sesión ya está libre: se puede enviar el turno siguiente nada más recibirlo.
+- `error`: `{error_type, message}`, con los tipos de los fallos del modelo (`refusal`, `timeout`, `all_providers_failed`…). La sesión no cambia y el mensaje se puede reenviar.
+- Hay un único evento final, `done` o `error`. Tras 15 s sin eventos, el servicio envía un comentario `: ping`, que los clientes SSE ignoran.
+
+Las comprobaciones previas (413, 400, 404, 422 y 409) son las de la tabla siguiente, en el mismo orden, y responden con su código HTTP antes de abrir el stream. Con el stream abierto la respuesta ya es un 200, y un fallo del modelo solo puede llegar como evento `error`.
+
+Si el cliente corta la conexión, la regla es que **el turno se guarda si, y solo si, la estimación había terminado**:
+
+- Corte durante los fragmentos: el servicio abandona la llamada al proveedor, registra `estimation_cancelled`, no guarda el turno ni la respuesta en la caché, no extrae la memoria y libera la sesión. El mensaje se puede reenviar.
+- Corte con la estimación completa, mientras se extrae la memoria: el turno se guarda igual, con su memoria, porque el cliente ya tiene el texto entero. Como no ha recibido `done`, no sabe si se guardó: lo dice `turn_count` en `GET /api/v1/sessions/{session_id}`.
+
+El corte no es instantáneo. Cada fragmento se lee en un hilo, que no se puede interrumpir, así que el servicio lo atiende cuando el proveedor entrega el siguiente fragmento, normalmente en milisegundos, o cuando vence su plazo (`TIMEOUT_S`). Hasta entonces la sesión sigue ocupada y un reenvío inmediato recibe 409.
+
 **Errores de un turno**, en el orden en que se comprueban:
 
 | Código | Cuándo | Cuerpo |
@@ -324,7 +362,7 @@ Los rechazos de los adjuntos llevan un único error, el primero de esta lista:
 
 `loc` señala el fichero por su posición entre los adjuntos del turno, desde 0, y nunca por su nombre, que puede ser un dato personal. `ctx` lleva el límite superado (`max_files`, `max_bytes`, `max_pages`, `max_length` o `timeout_s`) y `msg`, en español, dice qué hacer. Los adjuntos se validan y se extraen antes de reservar el turno: un adjunto no válido enviado a una sesión ocupada da 422, no 409.
 
-Un identificador que no es un UUID da 422, salvo que el cuerpo supere el máximo o no se pueda leer como formulario: el 413 y el 400 se comprueban antes que nada. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504). Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
+Un identificador que no es un UUID da 422, salvo que el cuerpo supere el máximo o no se pueda leer como formulario: el 413 y el 400 se comprueban antes que nada. Los fallos del modelo son los de `POST /api/v1/estimate` (422 por negativa, 502, 503 y 504); en el turno en streaming llegan como evento `error`. Un turno que falla no modifica la sesión, ni el historial ni la memoria ni el contador, así que se puede reenviar el mismo mensaje. Una estimación cortada por el límite de tokens (`finish_reason: length`) sí se guarda: el historial refleja lo que el cliente ha recibido.
 
 **Privacidad.**
 

@@ -27,6 +27,7 @@ from tests.conftest import (
     make_model_response,
     make_stream_chunks,
 )
+from tests.sse import parse_events
 
 TRANSCRIPTION = (
     "Cliente: necesitamos una landing para captar alumnos conectada a HubSpot y un blog "
@@ -68,18 +69,6 @@ def build_client(settings: Settings, fake: FakeLiteLLM) -> TestClient:
 
 def body(**overrides: str) -> dict[str, str]:
     return {"transcription": TRANSCRIPTION, **PARAMS, **overrides}
-
-
-def parse_events(text: str) -> list[tuple[str, Any]]:
-    """Eventos SSE (`event`, `data` decodificado) en orden, sin comentarios de keep-alive."""
-    events = []
-    for block in text.split("\n\n"):
-        fields = dict(
-            line.split(": ", 1) for line in block.splitlines() if line and not line.startswith(":")
-        )
-        if "event" in fields:
-            events.append((fields["event"], json.loads(fields["data"])))
-    return events
 
 
 def stream(client: TestClient, payload: dict[str, str] | None = None, **kwargs: Any) -> Any:

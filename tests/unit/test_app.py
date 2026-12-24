@@ -84,6 +84,7 @@ def test_openapi_and_docs(use_settings: Callable[[Callable[[], Settings]], None]
         "/api/v1/sessions",
         "/api/v1/sessions/{session_id}",
         "/api/v1/sessions/{session_id}/estimate",
+        "/api/v1/sessions/{session_id}/estimate/stream",
         "/health",
     }
     operation = schema["paths"]["/api/v1/estimate"]["post"]

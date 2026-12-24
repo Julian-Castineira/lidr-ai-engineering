@@ -41,6 +41,7 @@ Las **sesiones de estimación** (`/api/v1/sessions`) encadenan varios mensajes s
 proyecto. Cada turno lleva los turnos anteriores que caben en una ventana deslizante y una
 memoria del proyecto (nombre, equipo, tecnologías, alcance, restricciones y opciones
 descartadas) que se actualiza con cada mensaje y con sus adjuntos, y sobrevive a la ventana.
+Un turno se puede pedir también en streaming (`…/estimate/stream`, Server-Sent Events).
 Las sesiones viven en la memoria del proceso: caducan por inactividad y se pierden al
 reiniciar el servicio.
 
