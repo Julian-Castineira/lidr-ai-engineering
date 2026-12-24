@@ -3,8 +3,10 @@
 import asyncio
 import os
 import re
+import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any
@@ -338,6 +340,36 @@ class ClosableLiteStream:
         self.closed = True
 
 
+class GatedLiteStream:
+    """Stream de LiteLLM que entrega el primer chunk y retiene el resto hasta `release()`.
+
+    Deja un stream abierto a medias sin depender del reloj, para probar qué ocurre mientras
+    tanto. La espera tiene un tope: un test roto falla en lugar de colgar el hilo que itera.
+    """
+
+    def __init__(self, chunks: list[ModelResponseStream], *, timeout_s: float = 10.0) -> None:
+        self._chunks = iter(chunks)
+        self._timeout_s = timeout_s
+        self._gate = threading.Event()
+        self._first = True
+
+    def __iter__(self) -> "GatedLiteStream":
+        return self
+
+    def __next__(self) -> ModelResponseStream:
+        if self._first:
+            self._first = False
+        elif not self._gate.wait(self._timeout_s):
+            raise AssertionError("GatedLiteStream: nadie liberó el stream")
+        return next(self._chunks)
+
+    def release(self) -> None:
+        self._gate.set()
+
+    def close(self) -> None:
+        self._gate.set()
+
+
 _LITELLM_REQUEST = httpx.Request("POST", "https://llm.invalid/v1/chat")
 
 
@@ -371,7 +403,35 @@ def make_litellm_error(
     return litellm.APIError(status_code=status, **args, response=response)
 
 
-LiteScript = ModelResponse | LiteStream | ClosableLiteStream | list[ModelResponseStream] | Exception
+class HeldCall:
+    """Retiene una llamada asíncrona de `FakeLiteLLM` hasta que el test la libera.
+
+    Se pone en la cola en lugar de la respuesta. `started` avisa de que la llamada ha llegado al
+    LLM simulado y `release()` deja que devuelva `response` (o que la lance, si es una
+    excepción). Sirve para probar qué ocurre mientras una consulta está en curso.
+    """
+
+    def __init__(self, response: ModelResponse | Exception) -> None:
+        self.response = response
+        self.started = asyncio.Event()
+        self._released = asyncio.Event()
+
+    def release(self) -> None:
+        self._released.set()
+
+    async def wait_released(self) -> None:
+        await self._released.wait()
+
+
+LiteScript = (
+    ModelResponse
+    | LiteStream
+    | ClosableLiteStream
+    | GatedLiteStream
+    | list[ModelResponseStream]
+    | Exception
+    | HeldCall
+)
 
 
 @dataclass
@@ -379,8 +439,9 @@ class FakeLiteLLM:
     """Sustituye a `litellm.completion`/`acompletion` y a las esperas de la pasarela.
 
     `script` asigna a cada modelo (`proveedor/modelo`) una cola de respuestas: un
-    `ModelResponse`, chunks (lista o `LiteStream`) para las llamadas en streaming o una
-    excepción, que se lanza al hacer la llamada.
+    `ModelResponse`, chunks (lista o `LiteStream`) para las llamadas en streaming, una
+    excepción, que se lanza al hacer la llamada, o un `HeldCall`, que retiene una llamada
+    asíncrona hasta que el test la libera.
     """
 
     script: dict[str, list[LiteScript]] = field(default_factory=dict)
@@ -397,14 +458,26 @@ class FakeLiteLLM:
             raise response
         return response
 
-    def completion(self, **kwargs: Any) -> Any:
-        response = self._next(kwargs)
+    @staticmethod
+    def _deliver(response: LiteScript, kwargs: dict[str, Any]) -> Any:
+        if isinstance(response, HeldCall):
+            raise AssertionError("FakeLiteLLM: solo una llamada asíncrona puede retenerse")
         if kwargs.get("stream"):
             return iter(response) if not isinstance(response, ModelResponse) else iter([])
         return response
 
+    def completion(self, **kwargs: Any) -> Any:
+        return self._deliver(self._next(kwargs), kwargs)
+
     async def acompletion(self, **kwargs: Any) -> Any:
-        return self.completion(**kwargs)
+        response = self._next(kwargs)
+        if not isinstance(response, HeldCall):
+            return self._deliver(response, kwargs)
+        response.started.set()
+        await response.wait_released()
+        if isinstance(response.response, Exception):
+            raise response.response
+        return response.response
 
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
@@ -446,3 +519,28 @@ def settings_without_key() -> Settings:
 @pytest.fixture
 def fake_client() -> Callable[..., FakeClient]:
     return FakeClient
+
+
+@pytest.fixture
+async def serve(settings: Settings, anyio_backend: str) -> AsyncIterator[Callable[..., Any]]:
+    """Fábrica del cliente de pruebas de las sesiones (`tests.session_api.Api`) con la cola de
+    respuestas del LLM; cierra los clientes al terminar."""
+    # Se importa aquí: ese módulo importa los dobles de este.
+    from tests.session_api import BACKUP, PRIMARY, Api
+
+    async with AsyncExitStack() as stack:
+
+        def build(
+            *responses: LiteScript,
+            backup: Sequence[LiteScript] = (),
+            config: Settings | None = None,
+            store: Any = None,
+            extractor: Any = None,
+            middleware: bool = False,
+        ) -> Any:
+            fake = FakeLiteLLM({PRIMARY: list(responses), BACKUP: list(backup)})
+            api = Api(config or settings, fake, store, extractor, middleware=middleware)
+            stack.push_async_callback(api.client.aclose)
+            return api
+
+        yield build

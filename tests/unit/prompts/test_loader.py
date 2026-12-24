@@ -183,3 +183,58 @@ def test_hash_depends_only_on_the_system_prompt(root: Path) -> None:
     hashes = [event["system_sha256"] for event in events if event["event"] == "prompt_rendered"]
     assert hashes[0] == hashes[1]
     assert hashes[2] != hashes[0]
+
+
+# --- Huella con otro contexto y variables de una plantilla ----------------------------------
+
+
+def test_fingerprint_context_sets_the_hash_and_not_the_prompt(root: Path) -> None:
+    private = "Ana Pérez"
+    with capture_logs() as events:
+        system, user = PromptLoader(root).render(
+            "demo", "v1", context(name=private), fingerprint_context=context(name="nadie")
+        )
+
+    assert system == f"Sistema {private}.\nEjemplos de {private}."
+    assert user == "<dato>\nhola\n</dato>"
+    event = next(event for event in events if event["event"] == "prompt_rendered")
+    expected = hashlib.sha256(b"Sistema nadie.\nEjemplos de nadie.").hexdigest()
+    assert event["system_sha256"] == expected
+    assert event["system_sha256"] != hashlib.sha256(system.encode("utf-8")).hexdigest()
+    assert private not in repr(event)
+
+
+def test_without_fingerprint_context_the_hash_is_the_one_of_the_system(root: Path) -> None:
+    with capture_logs() as events:
+        system, _ = PromptLoader(root).render("demo", "v1", context(), fingerprint_context=None)
+
+    event = next(event for event in events if event["event"] == "prompt_rendered")
+    assert event["system_sha256"] == hashlib.sha256(system.encode("utf-8")).hexdigest()
+
+
+def test_fingerprint_context_needs_the_same_variables(root: Path) -> None:
+    with pytest.raises(jinja2.UndefinedError, match="name"):
+        PromptLoader(root).render("demo", "v1", context(), fingerprint_context={"version": "v1"})
+
+
+def test_template_variables_are_the_ones_the_template_expects(root: Path) -> None:
+    write_version(
+        root, "v5", system="{% set local = 1 %}{{ local }} {{ tone }}{% if formal %}.{% endif %}"
+    )
+    loader = PromptLoader(root)
+
+    assert loader.template_variables("demo", "v1") == {"name", "version"}
+    assert loader.template_variables("demo", "v1", "user.j2") == {"text"}
+    assert loader.template_variables("demo", "v5") == {"tone", "formal"}
+
+
+@pytest.mark.parametrize("version", ["v99", "../../config", ""])
+def test_template_variables_of_an_unknown_version(root: Path, version: str) -> None:
+    with pytest.raises(UnknownPromptVersionError):
+        PromptLoader(root).template_variables("demo", version)
+
+
+@pytest.mark.parametrize("template", ["otro.j2", "../v2/system.j2", "system"])
+def test_template_variables_only_reads_the_three_templates(root: Path, template: str) -> None:
+    with pytest.raises(ValueError, match=re.escape("system.j2")):
+        PromptLoader(root).template_variables("demo", "v1", template)

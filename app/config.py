@@ -4,7 +4,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -18,6 +18,17 @@ LogFormat = Literal["auto", "console", "json"]
 HourlyRate = Annotated[Decimal, Field(gt=0)]
 # Versión de las plantillas de estimación (app/prompts/estimation/vN/) que se sirve por defecto.
 DEFAULT_ESTIMATION_PROMPT_VERSION = "v3"
+# Versión de esas plantillas que usan los turnos de una sesión: la primera con memoria del proyecto.
+DEFAULT_SESSION_PROMPT_VERSION = "v4"
+# Tamaño máximo del cuerpo de un turno de sesión. Es una constante porque la ruta lo fija al
+# definirse, antes de que exista la configuración; por encima, el servidor responde 413.
+MAX_TURN_BODY_BYTES = 32 * 1024 * 1024
+# Lo que los adjuntos de un turno pueden ocupar como mucho: el resto del cuerpo queda para los
+# campos de texto y los delimitadores del formulario.
+MAX_TURN_ATTACHMENT_BYTES = MAX_TURN_BODY_BYTES - 1024 * 1024
+# Máximo admisible de ATTACHMENTS_MAX_FILES: acota el envoltorio del bloque de adjuntos, que no
+# cuenta en el presupuesto de texto del turno.
+MAX_ATTACHMENT_FILES = 5
 
 DEFAULT_HOURLY_RATES: dict[str, Decimal] = {
     "desarrollo": Decimal("62.50"),
@@ -99,6 +110,47 @@ class Settings(BaseSettings):
     # Secreta: la URL de Redis puede llevar contraseña.
     cache_url: SecretStr | None = Field(default=None, validation_alias="CACHE_URL")
     cache_max_entries: int = Field(default=256, ge=1, validation_alias="CACHE_MAX_ENTRIES")
+    # Sesiones de estimación: conversaciones sobre un mismo proyecto, en la memoria del proceso.
+    # Ventana del historial: turnos completos (mensaje y estimación) que se reenvían al modelo.
+    session_max_turns: int = Field(default=6, ge=1, validation_alias="SESSION_MAX_TURNS")
+    # El presupuesto lo fija el precio, no la ventana de contexto: mantiene el prompt por debajo de
+    # los 100.000 tokens a partir de los cuales claude-haiku-5-5 cobra el tramo alto a toda la
+    # petición (ver pricing.py). Un test vigila la suma con el resto del prompt.
+    session_max_history_chars: int = Field(
+        default=100_000, ge=1, validation_alias="SESSION_MAX_HISTORY_CHARS"
+    )
+    # Caducidad por inactividad y máximo de sesiones: acotan la memoria del proceso.
+    session_ttl_s: int = Field(default=3_600, ge=1, validation_alias="SESSION_TTL_S")
+    session_max_sessions: int = Field(default=100, ge=1, validation_alias="SESSION_MAX_SESSIONS")
+    # Versión de plantillas de los turnos. El patrón solo admite nombres de versión; que exista y
+    # que incluya la memoria del proyecto lo comprueba el arranque de la aplicación.
+    session_prompt_version: str = Field(
+        default=DEFAULT_SESSION_PROMPT_VERSION,
+        pattern=r"^v[1-9][0-9]*$",
+        validation_alias="SESSION_PROMPT_VERSION",
+    )
+    # Consulta de extracción de la memoria del proyecto: una por turno, tras la estimación.
+    session_memory_max_tokens: int = Field(
+        default=2_048, ge=1, validation_alias="SESSION_MEMORY_MAX_TOKENS"
+    )
+    session_memory_effort: Effort = Field(default="low", validation_alias="SESSION_MEMORY_EFFORT")
+    # Adjuntos de un turno de sesión (PDF y Word). Con 0 ficheros, el servicio no los admite.
+    attachments_max_files: int = Field(
+        default=3, ge=0, le=MAX_ATTACHMENT_FILES, validation_alias="ATTACHMENTS_MAX_FILES"
+    )
+    attachments_max_file_bytes: int = Field(
+        default=5 * 1024 * 1024, ge=1, validation_alias="ATTACHMENTS_MAX_FILE_BYTES"
+    )
+    attachments_max_pages: int = Field(default=100, ge=1, validation_alias="ATTACHMENTS_MAX_PAGES")
+    # Lo que puede ocupar, descomprimido, un .docx o un flujo de un PDF: acota la memoria de la
+    # extracción (unos 80 MiB un .docx y unos 160 MiB el peor PDF medido con 10 MiB).
+    attachments_max_uncompressed_bytes: int = Field(
+        default=10 * 1024 * 1024, ge=1, validation_alias="ATTACHMENTS_MAX_UNCOMPRESSED_BYTES"
+    )
+    # Plazo de la extracción de todos los adjuntos de un turno, sin la espera de su turno.
+    attachments_timeout_s: float = Field(
+        default=10.0, gt=0, validation_alias="ATTACHMENTS_TIMEOUT_S"
+    )
 
     @field_validator("fallback_models", mode="before")
     @classmethod
@@ -119,6 +171,25 @@ class Settings(BaseSettings):
                     f"{item!r} no es un respaldo válido: usa proveedor/modelo con proveedor "
                     f"{' o '.join(PROVIDERS)}, o {NO_FALLBACK!r} para desactivarlos."
                 )
+        return value
+
+    @field_validator("attachments_max_file_bytes")
+    @classmethod
+    def _check_attachments_fit_in_the_body(cls, value: int, info: ValidationInfo) -> int:
+        """Un turno con todos sus adjuntos debe caber en el cuerpo máximo.
+
+        Es un validador de campo, no de modelo: el error de uno de modelo lleva como entrada
+        todas las variables leídas, incluidas las claves de los proveedores.
+        """
+        # Ausente si ATTACHMENTS_MAX_FILES ya ha fallado: ese error basta.
+        max_files = info.data.get("attachments_max_files")
+        if max_files is not None and max_files * value > MAX_TURN_ATTACHMENT_BYTES:
+            raise ValueError(
+                f"ATTACHMENTS_MAX_FILES ({max_files}) por ATTACHMENTS_MAX_FILE_BYTES no puede "
+                f"pasar de {MAX_TURN_ATTACHMENT_BYTES} bytes (31 MiB): un turno con todos sus "
+                f"adjuntos debe caber en el cuerpo máximo de {MAX_TURN_BODY_BYTES} bytes. Baja "
+                "una de las dos variables."
+            )
         return value
 
     def api_key_for(self, provider: Provider) -> SecretStr | None:

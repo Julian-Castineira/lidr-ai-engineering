@@ -1,6 +1,7 @@
 """Contratos de salida del servicio de LLM."""
 
-from typing import Literal, TypedDict
+from dataclasses import dataclass
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -10,6 +11,18 @@ class ChatMessage(TypedDict):
 
     role: Literal["user", "assistant"]
     content: str
+
+
+@dataclass(frozen=True)
+class OutputSchema:
+    """Esquema de salida de una consulta con respuesta JSON: un nombre y su JSON Schema.
+
+    La pasarela lo traduce al formato del proveedor y lo pide en modo estricto. Devuelve el JSON
+    como texto del resultado: validar su contenido corresponde a quien consulta.
+    """
+
+    name: str
+    schema: dict[str, Any]
 
 
 ErrorType = Literal[
@@ -76,6 +89,22 @@ class QueryResult(BaseModel):
     attempts: int = Field(default=1, ge=0)
     # Respuesta servida desde la caché de respuestas, sin llamar al proveedor.
     cache_hit: bool = False
+
+
+def result_metrics(result: QueryResult) -> dict[str, object]:
+    """Métricas de una respuesta para los eventos de registro; nunca su contenido."""
+    return {
+        "provider": result.provider,
+        "model": result.model,
+        "fallback_used": result.fallback_used,
+        "cache_hit": result.cache_hit,
+        "attempts": result.attempts,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "latency_ms": round(result.latency_ms, 1),
+        "cost_usd": result.cost_usd,
+        "stop_reason": result.stop_reason,
+    }
 
 
 class QueryError(BaseModel):

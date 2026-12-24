@@ -10,7 +10,7 @@ logger = structlog.get_logger(__name__)
 
 # Fecha en la que se comprobaron los precios en https://platform.claude.com/docs/en/about-claude/pricing
 # y https://aistudio.google.com/docs/pricing (Gemini, nivel de pago estándar).
-PRICING_VERIFIED_ON = date(2026, 12, 1)
+PRICING_VERIFIED_ON = date(2026, 12, 24)
 
 _PER_MILLION = Decimal(1_000_000)
 

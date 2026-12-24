@@ -1,0 +1,20 @@
+{% if attachments %}
+<adjuntos>
+{% for attachment in attachments %}
+<adjunto indice="{{ attachment.index }}">
+<fuente>{{ attachment.source }}</fuente>
+<contenido>
+{{ attachment.content }}
+</contenido>
+</adjunto>
+{% endfor %}
+</adjuntos>
+
+{% endif %}
+Memoria actual: {{ memory }}
+
+Mensaje del usuario:
+
+<transcripcion>
+{{ message }}
+</transcripcion>

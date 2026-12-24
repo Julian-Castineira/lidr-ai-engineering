@@ -121,18 +121,21 @@ def resolved_prompt_version(
     return prompt_version
 
 
-def _http_error(error: QueryError) -> HTTPException:
+def http_error(error: QueryError) -> HTTPException:
+    """Error HTTP de un fallo del LLM: código por categoría y mensaje genérico."""
     return HTTPException(
         status_code=HTTP_STATUS_BY_ERROR[error.error_type],
-        detail=_error_detail(error).model_dump(),
+        detail=error_detail(error).model_dump(),
     )
 
 
-def _error_detail(error: QueryError) -> ErrorDetail:
+def error_detail(error: QueryError) -> ErrorDetail:
+    """Cuerpo de un fallo del LLM, sin el mensaje literal del proveedor."""
     return ErrorDetail(error_type=error.error_type, message=ERROR_MESSAGES[error.error_type])
 
 
-def _to_response(outcome: EstimationOutcome) -> EstimationResponse:
+def to_response(outcome: EstimationOutcome) -> EstimationResponse:
+    """Respuesta HTTP de una estimación obtenida, con sus métricas."""
     result = outcome.result
     return EstimationResponse(
         estimation=result.content,
@@ -165,8 +168,8 @@ async def create_estimation(
         body, version=version, gateway=gateway, settings=settings, loader=loader
     )
     if isinstance(outcome, QueryError):
-        raise _http_error(outcome)
-    return _to_response(outcome)
+        raise http_error(outcome)
+    return to_response(outcome)
 
 
 def stream_closer() -> Iterator[ExitStack]:
@@ -211,7 +214,7 @@ def stream_estimation(
         yield ServerSentEvent(event="delta", data=fragment)
     outcome = stream.outcome
     if isinstance(outcome, EstimationOutcome):
-        yield ServerSentEvent(event="done", data=_to_response(outcome))
+        yield ServerSentEvent(event="done", data=to_response(outcome))
     else:
         error = outcome or QueryError(error="El stream terminó sin resultado.", error_type="api")
-        yield ServerSentEvent(event="error", data=_error_detail(error))
+        yield ServerSentEvent(event="error", data=error_detail(error))

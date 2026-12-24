@@ -7,7 +7,8 @@ context: |
   siempre la versión acumulada; el profesor evalúa cada sesión por separado.
   Arquitectura y estructura: una sola estructura evolutiva de la aplicación. Paquete app/ en
   la raíz: app/main.py (FastAPI: lifespan que valida la configuración y crea la pasarela
-  de LLM, /health y routers bajo /api/v1), app/config.py (Pydantic Settings),
+  de LLM, el almacén de sesiones y el extractor de adjuntos, /health y routers bajo /api/v1),
+  app/config.py (Pydantic Settings),
   app/routers/ con endpoints finos, app/schemas/ con los contratos HTTP, app/context/ con el
   conocimiento precargado (CAG; punto de sustitución por RAG), app/prompts/ con plantillas
   Jinja2 versionadas (<caso>/vN/system.j2, user.j2, examples.j2; loader.py con lista blanca de
@@ -19,14 +20,48 @@ context: |
   POST /api/v1/estimate y POST /api/v1/estimate/stream (Server-Sent Events delta, done y
   error; la validación 422 antes de abrir el stream), estimador de proyectos a partir de la
   transcripción de una reunión, con project_type, detail_level y output_format tipados y
-  ?prompt_version opcional (versión vigente v3, ESTIMATION_PROMPT_VERSION). Interfaz en
-  streamlit_app.py (raíz): formulario que llama por HTTP al endpoint en streaming con el
-  cliente httpx de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S),
-  sin importar app.services ni API keys. experiments/ para scripts
+  ?prompt_version opcional (versión vigente v3, ESTIMATION_PROMPT_VERSION). Sesiones de
+  estimación (conversación de varios turnos sobre un mismo proyecto): POST /api/v1/sessions,
+  GET /api/v1/sessions/{session_id} y POST /api/v1/sessions/{session_id}/estimate (formulario
+  multipart/form-data con transcript, los tres parámetros y un campo opcional attachments con
+  ficheros PDF o .docx), más su variante en streaming .../estimate/stream (Server-Sent Events
+  delta y al final done o error; los errores HTTP salen antes de abrir el stream, la reserva
+  del turno es una dependencia compartida, reserved_turn, y si el cliente corta, el turno se
+  guarda solo si la estimación había terminado), con las plantillas estimation/v4 (SESSION_PROMPT_VERSION, validada
+  al arrancar: debe usar la memoria del proyecto y, si se admiten adjuntos, su bloque) y
+  project_memory/v1 (extracción de la memoria). Estado en la memoria del proceso
+  (app/services/sessions.py, tras el protocolo SessionStore: un solo worker, caducidad
+  SESSION_TTL_S y máximo SESSION_MAX_SESSIONS) con ventana deslizante (SESSION_MAX_TURNS
+  turnos y SESSION_MAX_HISTORY_CHARS caracteres). Memoria del proyecto (project_metadata,
+  app/services/project_memory.py): el LLM extrae un delta con salida estructurada, del mensaje
+  del usuario y del texto de sus adjuntos, y el código
+  lo fusiona de forma determinista; en un turno con adjuntos son dos consultas seguidas
+  sobre la memoria anterior al turno: la del mensaje se aplica entera y no recibe nada de
+  los adjuntos; la de los adjuntos solo añade después, al principio de cada lista
+  (merge_additions); app/services/session_service.py orquesta el turno con un
+  único punto de guardado. Adjuntos (app/services/attachments.py, sin importar FastAPI):
+  extracción local del texto con pypdf y python-docx, en un hilo y con dos extracciones a la
+  vez como máximo; tipo por extensión y firma; límites ATTACHMENTS_MAX_FILES,
+  ATTACHMENTS_MAX_FILE_BYTES, ATTACHMENTS_MAX_PAGES, ATTACHMENTS_MAX_UNCOMPRESSED_BYTES y
+  ATTACHMENTS_TIMEOUT_S (plazo cooperativo); el texto comparte con el mensaje el máximo
+  ESTIMATION_MAX_TRANSCRIPTION_CHARS, nunca se recorta y entra escapado en el bloque
+  <adjuntos> del mensaje de usuario; la respuesta del turno resume cada adjunto sin su texto.
+  Errores propios del turno, en este orden: 413 si el cuerpo supera 32 MiB (max_body_size en
+  la ruta), 400 si no es un formulario legible, 404 session_not_found, 422 de validación
+  (incluidos los de adjuntos, attachment_*, con un solo error y la posición del fichero en
+  lugar de su nombre) y 409 session_busy. Interfaz en
+  streamlit_app.py (raíz): conversación por turnos sobre una sesión del servicio (la crea al
+  abrirse y envía cada turno al endpoint en streaming, con sus adjuntos), con el cliente httpx
+  de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S), el estado de
+  la conversación en app/ui/conversation.py (sin Streamlit; detecta si el servicio ha
+  guardado un turno que la interfaz no ha recibido entero) y app/ui/markdown.py, que deja sin
+  efecto las imágenes y los diagramas Mermaid del Markdown de la estimación; sin importar app.services ni API keys. experiments/ para scripts
   de experimentación; memoria de cada entrega en docs/sesiones/sesion-NN.md; ejercicios
   independientes en ejercicios/sesion-NN/.
   Stack y versiones: Python 3.11+ (3.12 en .python-version) gestionado con uv
   (pyproject.toml + uv.lock, sin build backend); FastAPI 0.165 y uvicorn 0.54;
+  python-multipart 0.0.34 (formulario de los turnos de sesión); pypdf 7.4 y python-docx 1.2
+  (texto de los adjuntos); anyio 4 (hilo y limitador de la extracción);
   anthropic 2.x (usa httpx2, que también usa el TestClient de Starlette),
   pydantic-settings 2.x, jinja2 3.1 (plantillas de prompts), streamlit 1.67 (tests de la interfaz con streamlit.testing AppTest),
   httpx 0.29 (cliente de la interfaz; tests con httpx.MockTransport),
@@ -34,23 +69,32 @@ context: |
   precios local), redis-py 8 (Redis 8.12 opcional vía docker-compose.yml, CACHE_URL; sin
   él la caché es en memoria), structlog 26 (registro estructurado en app/logging_config.py:
   consola en development y JSON en test/production, LOG_FORMAT; request_id por petición vía
-  X-Request-ID, uno nuevo por envío del formulario; eventos llm_call_started/completed/failed; tests de
+  X-Request-ID, uno nuevo por envío del formulario; en las sesiones, campo session con los 8
+  primeros caracteres del identificador, que es una credencial y nunca se registra completo;
+  eventos llm_call_started/completed/failed; tests de
   registro con structlog.testing.capture_logs); dev: pytest (tests asíncronos con el plugin de anyio), ruff y mypy en
   modo strict.
   Modelos de IA y proveedores: Anthropic y Google Gemini a través de la pasarela. Principal
   LLM_PROVIDER + LLM_MODEL (anthropic / claude-haiku-5-5) y respaldos en LLM_FALLBACK_MODELS
   (gemini/gemini-3.5-flash-lite; none los desactiva), con ANTHROPIC_API_KEY y GEMINI_API_KEY.
   claude-haiku-4-5-20251001 solo como modelo legacy de experimentos. Costes con la tabla
-  propia de pricing.py, no con la de LiteLLM.
+  propia de pricing.py, no con la de LiteLLM. claude-haiku-5-5 cobra el tramo alto (5 veces
+  más) a toda la petición si el prompt supera 100.000 tokens: todo presupuesto de contexto
+  (transcripción, historial, memoria, adjuntos) debe dejar el peor caso por debajo.
   Modelo, parámetros y precios en configuración (variables LLM_*), nunca en el código de
-  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*).
-  Nunca se registran transcripciones ni salidas del modelo. El SDK 2.x usa la API
+  negocio; variables de la aplicación sin prefijo (APP_ENV, LOG_LEVEL, ESTIMATION_*, SESSION_*,
+  ATTACHMENTS_*).
+  Nunca se registran transcripciones, mensajes de sesión, la memoria del proyecto, el nombre
+  ni el texto de los adjuntos, ni salidas del modelo; el logger de pypdf queda silenciado,
+  porque sus avisos y errores citan el documento. El SDK 2.x usa la API
   2026-10-21, que elimina temperature/top_p/top_k en todos los modelos; solo las llamadas
   legacy de experiments/ usan la API 2023-06-01. LiteLLM envía a Anthropic la 2023-06-01 (no
   configurable): la pasarela no envía parámetros de muestreo.
   claude-haiku-5-5 rechaza además budget_tokens (razonamiento adaptativo con effort).
   Testing: pytest con el LLM simulado (sin red ni API key) en tests/unit; smoke test real
-  en tests/live con el marcador live, excluido por defecto (uv run pytest -m live).
+  en tests/live con el marcador live, excluido por defecto (uv run pytest -m live). Los
+  documentos de prueba (PDF y Word) se generan en memoria con tests/documents.py, sin
+  ficheros binarios en el repositorio.
   Calidad: ruff check, ruff format --check y mypy app experiments streamlit_app.py.
   Convenciones: artefactos de OpenSpec y mensajes de commit en español; código e
   identificadores en inglés. Rama sesion-NN por sesión, PR a main, tag entrega-sesion-NN

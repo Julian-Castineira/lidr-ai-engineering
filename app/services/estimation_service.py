@@ -4,9 +4,11 @@ El prompt se compone con las plantillas Jinja2 versionadas (`app/prompts/loader.
 consulta pasa por la pasarela multiproveedor (caché, reintentos y respaldo). `estimate`
 devuelve la respuesta completa y `stream_estimate` la entrega por fragmentos; las dos usan el
 mismo prompt y la misma clave de caché y registran las mismas métricas, nunca el contenido.
+`query_estimation` y `stream_estimation` son esas dos formas de consultar con el prompt ya
+compuesto, que es como las usan los turnos de una sesión.
 """
 
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,7 +18,7 @@ from app.config import Settings, get_settings
 from app.prompts.loader import PromptLoader, render_estimation_prompt
 from app.schemas.estimation import EstimationRequest
 from app.services.llm_gateway import GatewayStream, LLMGateway
-from app.services.schemas import QueryError, QueryResult
+from app.services.schemas import ChatMessage, QueryError, QueryResult, result_metrics
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +61,25 @@ async def estimate(
     """
     settings = settings or get_settings()
     system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
-    result = await gateway.acomplete([{"role": "user", "content": user}], system=system)
+    return await query_estimation(
+        [{"role": "user", "content": user}], system=system, version=version, gateway=gateway
+    )
+
+
+async def query_estimation(
+    messages: Sequence[ChatMessage],
+    *,
+    system: str,
+    version: str,
+    gateway: LLMGateway,
+) -> EstimationOutcome | QueryError:
+    """Consulta una estimación con el prompt ya compuesto y registra sus métricas.
+
+    `messages` es la conversación completa: un único mensaje en una estimación sin sesión, o el
+    historial de la sesión seguido del mensaje nuevo. `version` es la de las plantillas con las
+    que se compuso el prompt; aquí solo se registra y se devuelve.
+    """
+    result = await gateway.acomplete(messages, system=system)
     return _complete(result, version=version, streaming=False)
 
 
@@ -109,8 +129,20 @@ def stream_estimate(
     """Como `estimate`, pero en streaming: mismo prompt y misma clave de caché."""
     settings = settings or get_settings()
     system, user = render_estimation_prompt(request, version, settings=settings, loader=loader)
-    inner = gateway.stream([{"role": "user", "content": user}], system=system)
-    return EstimationStream(inner, version=version)
+    return stream_estimation(
+        [{"role": "user", "content": user}], system=system, version=version, gateway=gateway
+    )
+
+
+def stream_estimation(
+    messages: Sequence[ChatMessage],
+    *,
+    system: str,
+    version: str,
+    gateway: LLMGateway,
+) -> EstimationStream:
+    """Como `query_estimation`, pero en streaming: misma conversación y misma clave de caché."""
+    return EstimationStream(gateway.stream(messages, system=system), version=version)
 
 
 def _complete(
@@ -130,25 +162,9 @@ def _complete(
     finish_reason = to_finish_reason(result.stop_reason)
     logger.info(
         "estimation_completed",
-        **_metrics(result),
+        **result_metrics(result),
         finish_reason=finish_reason,
         prompt_version=version,
         streaming=streaming,
     )
     return EstimationOutcome(result=result, finish_reason=finish_reason, prompt_version=version)
-
-
-def _metrics(result: QueryResult) -> dict[str, object]:
-    """Campos de métricas comunes a los eventos de estimación (nunca el contenido)."""
-    return {
-        "provider": result.provider,
-        "model": result.model,
-        "fallback_used": result.fallback_used,
-        "cache_hit": result.cache_hit,
-        "attempts": result.attempts,
-        "input_tokens": result.input_tokens,
-        "output_tokens": result.output_tokens,
-        "latency_ms": round(result.latency_ms, 1),
-        "cost_usd": result.cost_usd,
-        "stop_reason": result.stop_reason,
-    }
