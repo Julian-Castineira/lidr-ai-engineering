@@ -690,8 +690,10 @@ def test_successful_estimation_sends_the_form_to_the_session_stream(
 
 @pytest.fixture
 def painted(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """Cronología de un envío: cada Markdown que pinta la interfaz, en el orden en que lo hace.
-    Un servicio simulado puede anotar en ella cuándo envía cada evento."""
+    """Cronología de un envío: cada Markdown que la interfaz pinta en un contenedor, como el del
+    turno en curso, en el orden en que lo hace. Lo que pinta con `st.markdown` no pasa por aquí:
+    se lee del árbol de `AppTest`. Un servicio simulado puede anotar en ella cuándo envía cada
+    evento."""
     timeline: list[tuple[str, str]] = []
     original = DeltaGenerator.markdown
 
@@ -1108,8 +1110,26 @@ def test_attachment_content_is_not_kept_in_the_state(
     assert not [value for value in kept if hasattr(value, "getvalue")]
 
 
-def test_interface_does_not_import_the_services() -> None:
-    tree = ast.parse(APP_PATH.read_text(encoding="utf-8"))
+def test_service_values_in_the_metrics_are_never_loaded_as_images(
+    open_app: OpenApp, service: FakeService
+) -> None:
+    image = "[x](https://ejemplo.test/p.png?d=atlas)"
+    service.turns = [ok(model=f"modelo` !{image} `", provider=f"proveedor` !{image} `")]
+    app = open_app()
+
+    send(app)
+
+    bodies = [str(node.value) for node in app.sidebar.markdown]
+    assert len([body for body in bodies if "\\!\\" + image in body]) == 2
+    assert not [body for body in bodies if "![" in body]
+
+
+INTERFACE_SOURCES = [APP_PATH, *sorted((APP_PATH.parent / "app" / "ui").glob("*.py"))]
+
+
+@pytest.mark.parametrize("source", INTERFACE_SOURCES, ids=lambda path: path.name)
+def test_interface_does_not_import_the_services(source: Path) -> None:
+    tree = ast.parse(source.read_text(encoding="utf-8"))
     modules = [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
     modules += [
         alias.name
@@ -1119,3 +1139,9 @@ def test_interface_does_not_import_the_services() -> None:
     ]
 
     assert not [module for module in modules if module.startswith("app.services")]
+
+
+def test_interface_sources_include_the_ui_package() -> None:
+    names = {source.name for source in INTERFACE_SOURCES}
+
+    assert {"streamlit_app.py", "estimation_client.py", "conversation.py", "markdown.py"} <= names

@@ -94,7 +94,7 @@ Alternativas descartadas:
 
 El endpoint reutiliza `stream_closer`. La reserva se declara antes que el cierre, así que, al salir en orden inverso, la llamada al proveedor se abandona antes de que la sesión quede libre. Un turno nuevo no puede empezar mientras el anterior sigue consumiendo al proveedor. El experimento confirma ese orden.
 
-Cuándo se atiende el corte: cada fragmento se lee en un hilo del threadpool, y un hilo no se puede interrumpir. La cancelación espera a que esa lectura vuelva, es decir, a que el proveedor entregue el siguiente fragmento o venza su plazo (`TIMEOUT_S`, 60 s por defecto). Lo normal son milisegundos, lo que separa dos fragmentos. Hasta entonces la sesión sigue reservada, y un reenvío inmediato recibe 409: la interfaz lo presenta como sesión ocupada y el usuario reintenta. Es el mismo retraso que ya tiene el endpoint sin sesión al abandonar la llamada; aquí se nota además en la reserva.
+Cuándo se atiende el corte: cada fragmento se lee en un hilo del threadpool, y un hilo no se puede interrumpir. La cancelación espera a que esa lectura vuelva, es decir, a que el proveedor entregue el siguiente fragmento o venza su plazo (`LLM_TIMEOUT_S`, 60 s por defecto). Lo normal son milisegundos, lo que separa dos fragmentos. Hasta entonces la sesión sigue reservada, y un reenvío inmediato recibe 409: la interfaz lo presenta como sesión ocupada y el usuario reintenta. Es el mismo retraso que ya tiene el endpoint sin sesión al abandonar la llamada; aquí se nota además en la reserva.
 
 Alternativa descartada: abandonar el hilo al cancelar (`abandon_on_cancel`). El generador de la pasarela seguiría ejecutándose en ese hilo mientras `stream_closer` intenta cerrarlo desde otro, y la sesión quedaría libre con la llamada anterior todavía abierta, que es lo que esta decisión evita.
 
@@ -136,7 +136,7 @@ Alternativas descartadas:
 
 Estado en `st.session_state`: la sesión, los turnos completados (mensaje, nombres de los adjuntos y respuesta), la memoria, el último resultado, el último número de turno conocido del servicio, si hay un envío pendiente, si la conversación está desfasada y una generación del formulario. Todo salvo la generación vive en un objeto `Conversation` de `app/ui/conversation.py`, con sus transiciones (abrir, enviar, completar, fallar y resincronizar) como métodos: el script solo pinta, y las transiciones se prueban sin Streamlit. La generación va aparte porque sobrevive a «Nueva conversación», que sustituye el objeto y conserva lo escrito en el formulario.
 
-Disposición, en el orden del script: título; conversación con `st.chat_message`; un contenedor vacío donde se pinta el turno en curso; el formulario; y, al final, el panel lateral, para que refleje el turno recién terminado.
+Disposición, en el orden del script: título; conversación con `st.chat_message`; un contenedor vacío donde se pinta el turno en curso; un contenedor para los avisos; el formulario; y, al final, el panel lateral, para que refleje el turno recién terminado.
 
 - **Sesión**: se crea si no hay ninguna en el estado, que es lo que ocurre al abrir. Si falla, se muestra el aviso y la siguiente ejecución lo vuelve a intentar. «Nueva conversación» borra el estado y crea otra.
 - **Reinicio del formulario**: las claves del área de texto y del control de adjuntos incluyen la generación, que aumenta tras un turno completado. Los selectores tienen clave fija.
@@ -154,6 +154,7 @@ Alternativas descartadas:
 - **Diagramas**: el Markdown de Streamlit 1.67 dibuja como diagrama Mermaid todo bloque de código cuyo lenguaje sea `mermaid`, y Mermaid pide la imagen de un nodo en cuanto lo dibuja (comprobado en el paquete instalado). Es otra salida sin clic, y no empieza por `![`. La misma función deja sin lenguaje todos los bloques de código: corta cada línea justo después de su primera serie de tres o más acentos graves o virgulillas. Así no depende de reconocer `mermaid` (el lenguaje admite mayúsculas, entidades y sufijos) ni los contenedores que pueden preceder a un bloque (citas, listas, notas al pie). Coste: los bloques de código pierden el resaltado, y un código en línea escrito con tres acentos pierde lo que le siga en su línea.
 - **Pintado progresivo**: en lugar de `st.write_stream`, un contenedor que se repinta con el texto acumulado ya neutralizado. Neutralizar fragmento a fragmento fallaría cuando `!` y `[` llegan en fragmentos distintos.
 - **Mensaje del usuario y valores de la memoria**: como texto, con `st.text`.
+- **Avisos y métricas**: el texto de un aviso puede citar el nombre de un adjunto rechazado, que elige el usuario, y el panel de métricas muestra datos que devuelve el servicio (proveedor, modelo, versión del prompt, motivo de finalización e identificador de la petición). Van como Markdown sin HTML y pasan por la misma función: no cargan imágenes ni dibujan diagramas, aunque sí interpretan el resto del formato (una negrita en el nombre de un fichero, por ejemplo).
 - **Contenido de los adjuntos**: del estado de la interfaz solo forman parte los nombres.
 
 Por qué ahora: con adjuntos, un tercero puede escribir parte de lo que lee el modelo. Una imagen cuya URL lleve datos de la conversación los envía a ese tercero en cuanto se pinta, sin que el usuario haga nada.
@@ -188,6 +189,8 @@ Sin eventos nuevos. Un turno en streaming emite los del turno sin streaming, con
 ### 13. Sin variables nuevas
 
 `ESTIMATION_API_TIMEOUT_S` (180 s) sigue siendo el plazo total de un envío y cubre la subida, la extracción de los adjuntos (10 s como máximo), la estimación y la memoria. La interfaz no valida tamaños ni tipos: el servicio es la fuente de las reglas, y el filtro de extensiones del control de adjuntos es solo una ayuda.
+
+El plazo no es un corte exacto. El cliente lo comprueba cada vez que recibe una línea del stream, y el comentario de `ping` que el servicio envía cada 15 s cuenta como línea; antes de la primera, mientras sube el formulario y espera la cabecera, rigen los timeouts por operación de httpx, con el mismo valor. Puede excederse, por tanto, en lo que tarde en llegar la línea siguiente.
 
 ### 14. Tests
 

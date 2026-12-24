@@ -61,14 +61,16 @@ Ninguna.
 
 | Capa | Fichero | Cambio |
 |---|---|---|
-| Servicio | `app/services/session_service.py` | El turno se parte en fases (preparar, completar) para que el streaming reutilice el único punto de guardado; turno en streaming |
+| Servicio | `app/services/session_service.py`, `app/services/estimation_service.py` | El turno se parte en fases (preparar, completar) para que el streaming reutilice el único punto de guardado; turno en streaming |
 | Router | `app/routers/sessions.py` | Dependencia de reserva del turno, endpoint SSE y su documentación |
 | Interfaz | `app/ui/estimation_client.py` | Sesiones, turno en streaming con ficheros y fallos nuevos; desaparece `stream_estimate` |
-| Interfaz | `app/ui/markdown.py` (nuevo) | Neutraliza las imágenes del Markdown |
+| Interfaz | `app/ui/markdown.py` (nuevo) | Neutraliza las imágenes del Markdown y deja sin lenguaje sus bloques de código |
+| Interfaz | `app/ui/conversation.py` (nuevo) | Estado de la conversación y sus transiciones, sin Streamlit |
 | Interfaz | `streamlit_app.py` | Conversación por turnos |
-| Tests | `tests/unit/test_session_stream_endpoint.py` (nuevo), `tests/unit/ui/test_markdown.py` (nuevo), `tests/live/test_session_stream_live.py` (nuevo) | |
+| Tests | `tests/unit/test_session_stream_endpoint.py` (nuevo), `tests/unit/ui/test_markdown.py` (nuevo), `tests/unit/ui/test_conversation.py` (nuevo), `tests/live/test_session_stream_live.py` (nuevo) | |
+| Tests | `tests/sse.py` (nuevo), `tests/http_forms.py` (nuevo) | Lectura de eventos SSE y de formularios multipart, compartida por los tests |
 | Tests | `tests/unit/test_session_service.py`, `tests/unit/ui/test_estimation_client.py`, `tests/unit/test_streamlit_app.py`, `tests/session_api.py` | |
-| Documentación | `README.md`, `CLAUDE.md`, `openspec/config.yaml`, `Purpose` de `openspec/specs/estimation-form/spec.md` | `.env.example` no cambia |
+| Documentación | `README.md`, `CLAUDE.md`, `openspec/config.yaml`, `Purpose` de `openspec/specs/estimation-form/spec.md` | En `.env.example` solo cambia el comentario de `ESTIMATION_API_TIMEOUT_S`; no hay variables nuevas |
 
 **Contratos**
 

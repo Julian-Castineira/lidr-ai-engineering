@@ -121,6 +121,12 @@ def show_memory(memory: ProjectMetadata) -> None:
         st.text(value or "Sin datos")
 
 
+def show_field(label: str, value: object) -> None:
+    """Dato que devuelve el servicio, como código en línea. Pasa por el mismo filtro que el resto
+    del Markdown ajeno: un valor no puede cerrar su código y cargar una imagen."""
+    st.markdown(inert_markdown(f"**{label}:** `{value}`"))
+
+
 def show_metrics(conversation: Conversation) -> None:
     """Métricas del último turno, o por qué no las hay."""
     last = conversation.last
@@ -132,21 +138,21 @@ def show_metrics(conversation: Conversation) -> None:
         return
     response = last.response
     st.markdown(f"**Turno:** {response.turn}")
-    st.markdown(f"**Proveedor:** `{response.provider}`")
-    st.markdown(f"**Modelo:** `{response.model}`")
+    show_field("Proveedor", response.provider)
+    show_field("Modelo", response.model)
     if response.fallback_used:
         st.caption("Respondió el proveedor de respaldo: el principal falló.")
     if response.cache_hit:
         st.caption("Respuesta servida desde la caché: no se ha llamado al proveedor.")
-    st.markdown(f"**Versión del prompt:** `{response.prompt_version}`")
-    st.markdown(f"**Motivo de finalización:** `{response.finish_reason}`")
+    show_field("Versión del prompt", response.prompt_version)
+    show_field("Motivo de finalización", response.finish_reason)
     inputs, outputs = st.columns(2)
     inputs.metric("Tokens de entrada", thousands(response.usage.input_tokens))
     outputs.metric("Tokens de salida", thousands(response.usage.output_tokens))
     latency, cost = st.columns(2)
     latency.metric("Latencia", f"{response.latency_ms / 1000:.1f} s")
     cost.metric("Coste", "n/d" if response.cost_usd is None else f"{response.cost_usd:.4f} USD")
-    st.markdown(f"**Request ID:** `{last.request_id}`")
+    show_field("Request ID", last.request_id)
     st.caption("Búscalo en los registros del servicio para seguir la petición.")
 
 
