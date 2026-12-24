@@ -83,7 +83,7 @@ uv run mypy app experiments streamlit_app.py
 Llamadas reales a la API (tienen coste, del orden de céntimos):
 
 ```bash
-uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming), una sesión de tres turnos, otra con documentos adjuntos y la evaluación del prompt de la memoria
+uv run pytest -m live                         # Anthropic, Gemini, fallback real, estimaciones (tres formatos y streaming), una sesión de tres turnos, otra con documentos adjuntos, una conversación en streaming con un adjunto y la evaluación del prompt de la memoria
 uv run python -m experiments.01_basic         # ver experiments/ para el resto (01 a 08)
 ```
 
@@ -553,7 +553,7 @@ Qué pasa cuando algo se pierde:
 
 **Presentación segura:** el texto que no escribe la interfaz se muestra sin interpretarlo. El mensaje del usuario, los nombres de los adjuntos y los valores de la memoria van como texto. La estimación va como Markdown sin HTML, sin imágenes y sin diagramas: cada `![` se muestra tal cual y los bloques de código se muestran sin lenguaje, porque Streamlit dibuja los de lenguaje `mermaid` y un diagrama puede llevar imágenes. Con adjuntos, un tercero puede escribir parte de lo que lee el modelo, y una imagen cuya URL llevara datos de la conversación los enviaría a ese tercero en cuanto se pintara, sin ningún clic. Los enlaces se conservan, porque exigen un clic. De un adjunto, la interfaz solo guarda el nombre.
 
-La interfaz no importa la pasarela ni necesita API keys, y no valida tamaños ni tipos: las reglas son del servicio, y un adjunto rechazado se muestra con su nombre. Se configura con `ESTIMATION_API_URL` (por defecto `http://127.0.0.1:8000`) y `ESTIMATION_API_TIMEOUT_S` (180 s por turno completo). Si el servicio no responde, la interfaz dice cómo levantarlo; si se agota el plazo, corta la conexión y el servicio abandona la llamada al proveedor.
+La interfaz no importa la pasarela ni necesita API keys, y no valida tamaños ni tipos: las reglas son del servicio, y un adjunto rechazado se muestra con su nombre. Se configura con `ESTIMATION_API_URL` (por defecto `http://127.0.0.1:8000`) y `ESTIMATION_API_TIMEOUT_S` (180 s por turno completo). Si el servicio no responde, la interfaz dice cómo levantarlo; si se agota el plazo, corta la conexión y el servicio abandona la llamada al proveedor. Un turno cuesta unos 0,002 USD con Haiku, contando la extracción de la memoria (0,0025 USD con un adjunto), y el primer fragmento tarda entre 4 y 5 segundos.
 
 La memoria de cada entrega indica cómo probar lo añadido en esa sesión.
 
