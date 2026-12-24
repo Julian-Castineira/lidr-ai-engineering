@@ -31,11 +31,15 @@ Los cambios que no son de una sesión (configuración, documentación general) v
 - **LiteLLM solo se importa desde `app/services/llm_gateway.py`.** Ese módulo fija `LITELLM_MODE=PRODUCTION` y el mapa de precios local antes de importarlo. Importado en otro sitio, LiteLLM copiaría el `.env` al entorno del proceso y descargaría precios de GitHub.
 - **El coste se calcula con `app/services/pricing.py`**, con precios verificados en la documentación oficial y fechados en `PRICING_VERIFIED_ON`, nunca con la tabla de LiteLLM.
 - **Todo presupuesto de contexto respeta el umbral de 100.000 tokens de prompt.** Por encima, `claude-haiku-5-5` cobra el tramo alto (5 veces más) a toda la petición. Cualquier límite que haga crecer el prompt (transcripción, historial de la sesión, memoria del proyecto, adjuntos) debe dejar el peor caso por debajo; un test de `tests/unit/prompts/test_session_prompts.py` vigila la suma de los valores por defecto.
+- **Las comprobaciones entre campos de `Settings` (`app/config.py`) son validadores de campo, nunca de modelo.** El error de un `model_validator` lleva como entrada todas las variables leídas, incluidas las claves de los proveedores; el de un `field_validator` solo lleva el valor de su campo. Se declara sobre el campo que se define después y lee los anteriores en `ValidationInfo.data`, donde falta el que ya haya fallado (modelo: `_check_attachments_fit_in_the_body`; lo vigila `test_attachment_limits_error_does_not_carry_the_secrets`).
 - **Tests unitarios sin red:**
   - el LLM se simula con `FakeLiteLLM` (`tests/conftest.py`) inyectado en `LLMGateway`;
   - los registros se comprueban con `structlog.testing.capture_logs` sobre los campos del evento, no buscando texto con `caplog`;
   - los documentos de prueba (PDF y Word) se generan en memoria con `tests/documents.py`: no se añaden ficheros binarios al repositorio. Los endpoints de sesión se prueban con el cliente de `tests/session_api.py`; un stream que hay que ver abierto o cortar, con su `LiveTurn`, que llama a la aplicación por ASGI. Los eventos SSE se leen con `tests/sse.py`;
   - la interfaz se prueba con `AppTest` contra un servicio simulado con `httpx.MockTransport`, y los formularios multipart que envía se leen con `tests/http_forms.py`.
+- **Tests `live` (API real, con coste):**
+  - `tests/live/test_memory_extraction_live.py` es la evaluación de `project_memory/v1` (menos de 0,02 USD cada pasada completa). Se ejecuta antes y después de tocar ese prompt o la forma en que `app/services/project_memory.py` compone sus consultas, con `uv run pytest -m live tests/live/test_memory_extraction_live.py -s`: al añadir los adjuntos detectó una regresión en un caso sin adjuntos;
+  - la salida completa de una ejecución `live` se escribe en un fichero fuera del repositorio (por ejemplo, `… -s 2>&1 | tee <fichero>`). Las cifras de latencia, tokens y coste que imprime son las que se anotan en la memoria de la sesión y en las tareas de OpenSpec, y recuperarlas repitiendo la ejecución vuelve a costar.
 
 ## Git
 
