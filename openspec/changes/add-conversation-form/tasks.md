@@ -32,7 +32,7 @@ Un commit por grupo. Los tests de cada grupo se escriben antes que su código y 
 
 ## 4. Presentación segura del Markdown
 
-- [ ] 4.1 Escribir `tests/unit/ui/test_markdown.py` y la función de `app/ui/markdown.py` que neutraliza las imágenes (decisión 10): imagen en línea, imagen por referencia, varias en un texto, `!` y `[` separados, texto sin imágenes intacto y resultado idempotente. Verificación: los tests fallan antes de escribir la función y pasan después.
+- [x] 4.1 Escribir `tests/unit/ui/test_markdown.py` y la función de `app/ui/markdown.py` que neutraliza las imágenes (decisión 10): imagen en línea, imagen por referencia, varias en un texto, `!` y `[` separados, texto sin imágenes intacto y resultado idempotente. Verificación: los tests fallan antes de escribir la función y pasan después.
 
 ## 5. Interfaz conversacional
 

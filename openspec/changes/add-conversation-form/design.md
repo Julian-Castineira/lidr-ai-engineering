@@ -150,7 +150,7 @@ Alternativas descartadas:
 
 ### 10. Presentación segura del texto
 
-- **Estimación**: Markdown sin HTML, como hoy, y además sin imágenes. Una función pura en `app/ui/markdown.py` antepone una barra a cada `![`, con lo que la referencia deja de ser una imagen y se ve como texto. Cubre también las imágenes por referencia.
+- **Estimación**: Markdown sin HTML, como hoy, y además sin imágenes. Una función pura en `app/ui/markdown.py` antepone una barra al `!` y otra al `[` de cada `![`, con lo que la referencia deja de ser una imagen y se ve como texto. Cubre también las imágenes por referencia. Hacen falta las dos barras: con una sola delante del `!`, lo que queda es un `!` seguido de un enlace con el texto alternativo, no texto.
 - **Pintado progresivo**: en lugar de `st.write_stream`, un contenedor que se repinta con el texto acumulado ya neutralizado. Neutralizar fragmento a fragmento fallaría cuando `!` y `[` llegan en fragmentos distintos.
 - **Mensaje del usuario y valores de la memoria**: como texto, con `st.text`.
 - **Contenido de los adjuntos**: del estado de la interfaz solo forman parte los nombres.
