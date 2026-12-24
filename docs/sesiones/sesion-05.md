@@ -179,7 +179,7 @@ Criterios de «hecho»:
 
 Entregables:
 
-- [ ] Rama con todos los cambios (`sesion-05`, y `pre-session-05` en el mismo commit).
+- [x] Rama con todos los cambios (`sesion-05`, y `pre-session-05` en el mismo commit).
 - [x] README con cómo se levanta, cómo se ejecutan los tests, qué camino de adjuntos se ha elegido y por qué, y cómo se extrae la `project_metadata`.
 - [ ] (Opcional) Captura o GIF con una conversación de tres turnos y el panel de memoria visible.
 - [ ] Enlace de la rama enviado a Santiago (lo envía el autor; el plazo para entrar en la revisión grupal ya ha pasado).
