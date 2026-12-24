@@ -33,10 +33,11 @@ Un commit por grupo. Los tests de cada grupo se escriben antes que su código y 
 ## 4. Presentación segura del Markdown
 
 - [x] 4.1 Escribir `tests/unit/ui/test_markdown.py` y la función de `app/ui/markdown.py` que neutraliza las imágenes (decisión 10): imagen en línea, imagen por referencia, varias en un texto, `!` y `[` separados, texto sin imágenes intacto y resultado idempotente. Verificación: los tests fallan antes de escribir la función y pasan después.
+- [x] 4.2 Dejar sin lenguaje los bloques de código del Markdown que pinta la interfaz, para que ningún bloque `mermaid` se dibuje (decisión 10; hallazgo de la revisión de seguridad del grupo 5): tests en `tests/unit/ui/test_markdown.py` (acentos graves y virgulillas, mayúsculas, entidades, sufijos, sangría, citas, listas, bloque partido entre fragmentos, texto sin bloques intacto e idempotencia) y el escenario «Diagrama en la estimación» en `tests/unit/test_streamlit_app.py`. Verificación: los tests fallan antes del cambio y pasan después.
 
 ## 5. Interfaz conversacional
 
-- [x] 5.1 Reescribir `tests/unit/test_streamlit_app.py` con `AppTest` y un servicio simulado con `httpx.MockTransport`, cubriendo los nueve requisitos de la spec delta de `estimation-form` (43 escenarios), y comprobar que fallan. Los tests de «Configuración del cliente del servicio», que no cambia, se conservan. Los adjuntos se suben con `file_uploader.set_value` y se generan con `tests/documents.py`.
+- [x] 5.1 Reescribir `tests/unit/test_streamlit_app.py` con `AppTest` y un servicio simulado con `httpx.MockTransport`, cubriendo los nueve requisitos de la spec delta de `estimation-form` (44 escenarios, con el de 4.2), y comprobar que fallan. Los tests de «Configuración del cliente del servicio», que no cambia, se conservan. Los adjuntos se suben con `file_uploader.set_value` y se generan con `tests/documents.py`.
 - [x] 5.2 Implementar en `streamlit_app.py` la sesión, la conversación y el formulario (decisión 9): creación al abrir, `st.chat_message`, contenedor del turno en curso repintado con el texto neutralizado, claves con generación para el mensaje y los adjuntos, y relanzado tras cada envío. Verificación: pasan los tests de «Sesión de la conversación», «Conversación por turnos», «Formulario de estimación», «Estimación a través del servicio HTTP» y «Privacidad y presentación segura».
 - [x] 5.3 Implementar el panel lateral: memoria del proyecto como texto, métricas del último turno con su número, identificador de la sesión abreviado y «Nueva conversación». Verificación: pasan los tests de «Memoria del proyecto visible» y «Métricas de la última estimación».
 - [x] 5.4 Implementar la presentación de los fallos nuevos y la resincronización (decisión 11). Verificación: pasan los tests de «Presentación de errores del servicio» y «Conversación coherente con el servicio», y `test_interface_does_not_import_the_services` sigue en verde.
@@ -50,7 +51,7 @@ Un commit por grupo. Los tests de cada grupo se escriben antes que su código y 
   - conversación de tres turnos con un adjunto en el primero: pintado progresivo, panel de memoria y métricas, formulario vacío tras cada turno;
   - «Nueva conversación», y reinicio del servicio a mitad de una conversación (aviso de sesión caducada);
   - el ejemplo `curl -N` del README, y un corte con Ctrl+C durante los fragmentos: `estimation_cancelled` en el registro, la sesión libre y `turn_count` sin cambios; anotar si uvicorn registra el corte como error;
-  - el supuesto de la decisión 10: una imagen en Markdown no se carga en el navegador;
+  - el supuesto de la decisión 10: sin neutralizar, el navegador pide la imagen de un Markdown y la de un nodo de un diagrama Mermaid; neutralizados, no pide ninguna;
   - el registro no contiene mensajes, texto de adjuntos, estimaciones ni el identificador completo de la sesión.
 - [ ] 6.4 Comprobar la Definition of Done y anotar el resultado: tests nuevos en verde y sin regresiones; documentación al día (README, OpenAPI, `CLAUDE.md`, `openspec/config.yaml`; `.env.example` no cambia); cada escenario de las specs delta cubierto por un test o por una comprobación anotada de 6.3; y ninguna divergencia entre el código y los artefactos. Si la implementación obliga a desviarse, los artefactos se actualizan antes de seguir.
 

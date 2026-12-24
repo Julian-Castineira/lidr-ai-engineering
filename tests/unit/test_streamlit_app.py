@@ -1060,6 +1060,25 @@ def test_images_in_the_estimation_are_never_loaded(
     assert "![" not in final
 
 
+def test_diagrams_in_the_estimation_are_never_drawn(
+    open_app: OpenApp, service: FakeService, painted: list[tuple[str, str]]
+) -> None:
+    diagram = 'flowchart TD\n  A@{ img: "https://ejemplo.test/p.png?d=atlas", label: "x" }\n'
+    service.turns = [
+        ok(fragments=["## Estimación\n\n``", "`mer", "maid\n", diagram, "```\n\nFin."])
+    ]
+    app = open_app()
+    painted.clear()
+
+    send(app)
+
+    bodies = [body for _, body in painted]
+    assert [body for body in bodies if "flowchart TD" in body]
+    assert not [body for body in bodies if "mermaid" in body]
+    (_, final) = conversation(app)[-1]
+    assert final == f"## Estimación\n\n```\n{diagram}```\n\nFin."
+
+
 def test_user_message_is_shown_literally(open_app: OpenApp, service: FakeService) -> None:
     message = (
         "Proyecto <script>alert('x')</script> con ![x](https://ejemplo.test/p.png) y "

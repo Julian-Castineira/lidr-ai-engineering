@@ -219,7 +219,7 @@ Cuando un turno falla, la interfaz SHALL mostrar un aviso sin detalles internos 
 - **THEN** se muestra el mensaje del servicio precedido del nombre `requisitos.pdf`
 
 ### Requirement: Privacidad y presentación segura
-La interfaz MUST NOT registrar en logs el texto de los mensajes, de los adjuntos ni de las estimaciones, ni conservar el contenido de un adjunto después de enviarlo. MUST NOT interpretar como HTML el contenido de la estimación, que se muestra como Markdown sin HTML, ni cargar las imágenes que ese Markdown referencie, que se muestran como texto. El mensaje del usuario se muestra como texto.
+La interfaz MUST NOT registrar en logs el texto de los mensajes, de los adjuntos ni de las estimaciones, ni conservar el contenido de un adjunto después de enviarlo. MUST NOT interpretar como HTML el contenido de la estimación, que se muestra como Markdown sin HTML, ni cargar las imágenes que ese Markdown referencie, que se muestran como texto, ni dibujar sus bloques de diagrama, que se muestran como código. El mensaje del usuario se muestra como texto.
 
 #### Scenario: HTML en la estimación
 - **GIVEN** una estimación del servicio que contiene la etiqueta `<script>`
@@ -230,6 +230,11 @@ La interfaz MUST NOT registrar en logs el texto de los mensajes, de los adjuntos
 - **GIVEN** una estimación del servicio que contiene `![plano](https://ejemplo.test/p.png?d=atlas)`
 - **WHEN** se muestra en la interfaz, durante el pintado progresivo y al terminar
 - **THEN** no se carga ninguna imagen y esa referencia aparece como texto
+
+#### Scenario: Diagrama en la estimación
+- **GIVEN** una estimación del servicio con un bloque de código de lenguaje `mermaid` cuyo diagrama referencia una imagen remota
+- **WHEN** se muestra en la interfaz, durante el pintado progresivo y al terminar
+- **THEN** el bloque se muestra como código sin lenguaje, y no se dibuja ningún diagrama ni se carga ninguna imagen
 
 #### Scenario: Formato en el mensaje del usuario
 - **GIVEN** un mensaje del usuario que contiene `<script>` y `![x](https://ejemplo.test/p.png)`

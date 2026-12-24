@@ -151,17 +151,19 @@ Alternativas descartadas:
 ### 10. Presentación segura del texto
 
 - **Estimación**: Markdown sin HTML, como hoy, y además sin imágenes. Una función pura en `app/ui/markdown.py` antepone una barra al `!` y otra al `[` de cada `![`, con lo que la referencia deja de ser una imagen y se ve como texto. Cubre también las imágenes por referencia. Hacen falta las dos barras: con una sola delante del `!`, lo que queda es un `!` seguido de un enlace con el texto alternativo, no texto.
+- **Diagramas**: el Markdown de Streamlit 1.67 dibuja como diagrama Mermaid todo bloque de código cuyo lenguaje sea `mermaid`, y Mermaid pide la imagen de un nodo en cuanto lo dibuja (comprobado en el paquete instalado). Es otra salida sin clic, y no empieza por `![`. La misma función deja sin lenguaje todos los bloques de código: corta cada línea justo después de su primera serie de tres o más acentos graves o virgulillas. Así no depende de reconocer `mermaid` (el lenguaje admite mayúsculas, entidades y sufijos) ni los contenedores que pueden preceder a un bloque (citas, listas, notas al pie). Coste: los bloques de código pierden el resaltado, y un código en línea escrito con tres acentos pierde lo que le siga en su línea.
 - **Pintado progresivo**: en lugar de `st.write_stream`, un contenedor que se repinta con el texto acumulado ya neutralizado. Neutralizar fragmento a fragmento fallaría cuando `!` y `[` llegan en fragmentos distintos.
 - **Mensaje del usuario y valores de la memoria**: como texto, con `st.text`.
 - **Contenido de los adjuntos**: del estado de la interfaz solo forman parte los nombres.
 
 Por qué ahora: con adjuntos, un tercero puede escribir parte de lo que lee el modelo. Una imagen cuya URL lleve datos de la conversación los envía a ese tercero en cuanto se pinta, sin que el usuario haga nada.
 
-Supuesto por comprobar en la verificación manual: que Streamlit 1.67 carga las imágenes remotas del Markdown. Si no las cargara, la neutralización sería inocua.
+Supuesto por comprobar en la verificación manual: que Streamlit 1.67 carga las imágenes remotas del Markdown y las de un diagrama Mermaid. Si no las cargara, la neutralización sería inocua.
 
 Alternativas descartadas:
 
 - Mostrar la estimación como texto plano: se pierden las tablas y los títulos, que son su formato.
+- Reconocer solo el lenguaje `mermaid` con una expresión regular: una lista negra sobre un texto que el analizador de Markdown lee de más formas de las que la expresión prevé.
 - Neutralizar también los enlaces: un enlace exige un clic del usuario, y las estimaciones pueden citar documentación. Queda como riesgo anotado.
 - Filtrar las imágenes en el servicio: el servicio entrega texto, y el riesgo es de quien lo pinta; otros clientes de la API pueden querer otra política.
 

@@ -32,7 +32,7 @@ Cada sesión del máster amplía o modifica la aplicación anterior. La rama `ma
 │   ├── context/           # Conocimiento precargado en el contexto (CAG): ejemplos
 │   ├── prompts/           # Plantillas Jinja2 versionadas (<caso>/vN/*.j2) y su loader
 │   ├── services/          # Lógica: pasarela LiteLLM con fallback, caché, sesiones, memoria del proyecto, adjuntos (attachments.py) y cliente del SDK
-│   └── ui/                # Lo que usa la interfaz: cliente HTTP (httpx, SSE), estado de la conversación y Markdown sin imágenes
+│   └── ui/                # Lo que usa la interfaz: cliente HTTP (httpx, SSE), estado de la conversación y Markdown sin imágenes ni diagramas
 ├── streamlit_app.py       # Interfaz del estimador (Streamlit): conversación por turnos sobre la API
 ├── experiments/           # Scripts de experimentación con la API (NN_tema.py)
 ├── tests/
@@ -551,7 +551,7 @@ Qué pasa cuando algo se pierde:
 - **Al reiniciar el servicio** se pierden sus sesiones. El siguiente envío recibe un 404: la interfaz lo dice y pide pulsar «Nueva conversación». Los turnos ya mostrados siguen en pantalla y el mensaje queda en el formulario para reenviarlo.
 - **Si un envío no termina** (el servicio falla a mitad, se agota el plazo o se detiene la ejecución), la interfaz consulta el estado de la sesión. Si el servicio ha guardado ese turno, avisa de que la conversación mostrada ya no coincide con la suya y recomienda empezar otra: el estado de la sesión no devuelve el contenido de los turnos, así que el que falta no se puede recuperar.
 
-**Presentación segura:** el texto que no escribe la interfaz se muestra sin interpretarlo. El mensaje del usuario, los nombres de los adjuntos y los valores de la memoria van como texto. La estimación va como Markdown sin HTML y sin imágenes: cada `![` se muestra tal cual. Con adjuntos, un tercero puede escribir parte de lo que lee el modelo, y una imagen cuya URL llevara datos de la conversación los enviaría a ese tercero en cuanto se pintara, sin ningún clic. Los enlaces se conservan, porque exigen un clic. De un adjunto, la interfaz solo guarda el nombre.
+**Presentación segura:** el texto que no escribe la interfaz se muestra sin interpretarlo. El mensaje del usuario, los nombres de los adjuntos y los valores de la memoria van como texto. La estimación va como Markdown sin HTML, sin imágenes y sin diagramas: cada `![` se muestra tal cual y los bloques de código se muestran sin lenguaje, porque Streamlit dibuja los de lenguaje `mermaid` y un diagrama puede llevar imágenes. Con adjuntos, un tercero puede escribir parte de lo que lee el modelo, y una imagen cuya URL llevara datos de la conversación los enviaría a ese tercero en cuanto se pintara, sin ningún clic. Los enlaces se conservan, porque exigen un clic. De un adjunto, la interfaz solo guarda el nombre.
 
 La interfaz no importa la pasarela ni necesita API keys, y no valida tamaños ni tipos: las reglas son del servicio, y un adjunto rechazado se muestra con su nombre. Se configura con `ESTIMATION_API_URL` (por defecto `http://127.0.0.1:8000`) y `ESTIMATION_API_TIMEOUT_S` (180 s por turno completo). Si el servicio no responde, la interfaz dice cómo levantarlo; si se agota el plazo, corta la conexión y el servicio abandona la llamada al proveedor.
 

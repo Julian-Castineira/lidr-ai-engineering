@@ -12,8 +12,9 @@ vive en `st.session_state` (un `Conversation`) y se pinta siempre desde ahí; de
 solo se guarda el nombre. Al recargar la página se pierde ese estado y se empieza otra sesión.
 
 El texto que no escribe la interfaz se pinta sin darle ocasión de hacer nada: el mensaje del
-usuario y la memoria, como texto; la estimación, como Markdown sin HTML y sin imágenes, porque
-una imagen remota se pide sola y su URL puede llevarse datos de la conversación.
+usuario y la memoria, como texto; la estimación, como Markdown sin HTML, sin imágenes y sin
+diagramas, porque un recurso remoto se pide solo y su URL puede llevarse datos de la
+conversación.
 """
 
 from collections.abc import Iterator, Sequence
@@ -36,7 +37,7 @@ from app.ui.estimation_client import (
     EstimationFailure,
     EstimationSuccess,
 )
-from app.ui.markdown import neutralize_images
+from app.ui.markdown import inert_markdown
 
 NEW_CONVERSATION = "Nueva conversación"
 ATTACHMENT_TYPES = ["pdf", "docx"]
@@ -91,8 +92,8 @@ def show_user_message(message: str, attachment_names: Sequence[str]) -> None:
 
 def show_failure(failure: EstimationFailure) -> None:
     """Aviso de un fallo. Su texto puede citar el nombre de un adjunto, que elige el usuario:
-    se le quitan las imágenes, y cada error de validación va en su línea."""
-    body = neutralize_images(failure.message).replace("\n", "  \n")
+    se pinta como el resto del Markdown ajeno, y cada error de validación va en su línea."""
+    body = inert_markdown(failure.message).replace("\n", "  \n")
     if failure.kind in WARNING_KINDS:
         st.warning(body)
     else:
@@ -181,7 +182,7 @@ st.caption(
 for turn in conversation.turns:
     show_user_message(turn.message, turn.attachment_names)
     with st.chat_message("assistant"):
-        st.markdown(neutralize_images(turn.result.response.estimation))
+        st.markdown(inert_markdown(turn.result.response.estimation))
         if turn.result.response.finish_reason == "length":
             st.warning(TRUNCATED_NOTICE)
 
@@ -254,10 +255,10 @@ if submitted and conversation.session_id is not None:
                 slot = st.empty()
                 text = ""
                 for fragment in with_spinner(iter(stream)):
-                    # Se repinta el texto acumulado: una imagen puede llegar partida entre
-                    # dos fragmentos, y solo entera se puede neutralizar.
+                    # Se repinta el texto acumulado: una imagen o el principio de un bloque
+                    # pueden llegar partidos entre dos fragmentos.
                     text += fragment
-                    slot.markdown(neutralize_images(text))
+                    slot.markdown(inert_markdown(text))
         outcome = stream.outcome or EstimationFailure(
             kind="unexpected", message="El servicio no ha devuelto ninguna estimación."
         )

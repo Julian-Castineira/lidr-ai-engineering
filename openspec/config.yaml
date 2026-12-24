@@ -55,7 +55,7 @@ context: |
   de app/ui/estimation_client.py (ESTIMATION_API_URL, ESTIMATION_API_TIMEOUT_S), el estado de
   la conversación en app/ui/conversation.py (sin Streamlit; detecta si el servicio ha
   guardado un turno que la interfaz no ha recibido entero) y app/ui/markdown.py, que deja sin
-  efecto las imágenes del Markdown de la estimación; sin importar app.services ni API keys. experiments/ para scripts
+  efecto las imágenes y los diagramas Mermaid del Markdown de la estimación; sin importar app.services ni API keys. experiments/ para scripts
   de experimentación; memoria de cada entrega en docs/sesiones/sesion-NN.md; ejercicios
   independientes en ejercicios/sesion-NN/.
   Stack y versiones: Python 3.11+ (3.12 en .python-version) gestionado con uv
